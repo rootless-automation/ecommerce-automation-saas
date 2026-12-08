@@ -11,6 +11,9 @@ what to do differently at each one. Prices and plan names come from
 [research/keep-awake-with-cron-job-org.md](research/keep-awake-with-cron-job-org.md),
 which read Render's pages on 2026-12-06; check them again before paying.
 
+The plan for the release now due, the campaign-burst code and the move to Singapore, is
+at the end: [This release](#this-release-the-campaign-burst-code-and-the-move-to-singapore).
+
 ## What differs from the free setup
 
 | | Production |
@@ -84,3 +87,151 @@ Roll back by redeploying the previous tag. The database is not rolled back.
 - **Going back to free.** The plan can be changed back at any time; listening then needs
   the keep-awake ping from [deployment-testing.md](deployment-testing.md) and loses its
   reliability.
+
+## This release: the campaign-burst code and the move to Singapore
+
+A one-off plan, written on 2026-12-08 from the repo alone: Render, Supabase and the
+commit production runs were not looked at. Once the move is done, cut this section down
+to what stays true and bring the rest of this page in line with it (the region, the plan,
+the tick interval).
+
+Production today is the backend on Render's free instance in Oregon and the database in
+Tokyo. This deployment is two changes: releasing the burst code, and moving both to
+Singapore on a paid instance
+([ticket 09](../.scratch/campaign-burst/issues/09-move-backend-and-database-to-singapore.md)).
+Do them as two separate steps a day apart, so that a problem can be traced to one of
+them.
+
+### Decide first
+
+1. **What ships.** Tickets 02, 03, 04, 05, 08, 11 (automated part) and 12 are on `main`.
+   Tickets 06, 07 (Daraz pacing) and 10 (backlog notice) are not built. Suggested: ship
+   without them. None of the landed work depends on them, and the fixed Daraz gap stays
+   as it is.
+2. **When.** Ticket 09 says a quiet hour, not during a campaign. If the operators expect
+   a 12.12 campaign, the move must be finished and watched for a day before it, or wait
+   until after.
+3. **Tick interval.** The spec says every minute after the move; the deployment guides
+   still say every 6 hours. Re-queuing stuck drafts and resuming publishes happen on
+   `/tick`, so "within minutes" needs the one-minute tick.
+
+### Phase 1: Prepare (no production impact)
+
+- [ ] Open the ticket 09 pull request from `chore/09-singapore-paid-hosting`:
+  - `render.yaml`: `region: singapore` and the paid plan.
+  - Both deployment guides: the move runbook.
+  - ADR-0002: the dated consequence.
+  - [deployment-testing.md](deployment-testing.md) tells its Blueprint to keep
+    `plan: free`, so it needs a line on how the test service stays free.
+- [ ] Run the checks on `main` after it lands, from `backend/`:
+
+  ```sh
+  docker compose run --rm backend alembic heads   # expect exactly one line
+  docker compose run --rm backend pytest
+  docker compose run --rm backend pytest -m burst -s
+  docker compose run --rm portal npm run build
+  ```
+
+- [ ] Try the build locally with `compose.prod.yml`, which runs what Render runs.
+- [ ] Tag what production runs now. The repo has no tags, so there is no named rollback
+      target. Read the deployed commit in Render and tag it, for example
+      `release-2026-12-05`.
+- [ ] Do the live burst on the testing deployment (ticket 11's open box). Write down the
+      times and any 429 or FloodWait.
+- [ ] Measure the baseline on production: the 20 `select 1` round trips from ticket 09,
+      and whatever ticket 01 still lacks.
+
+### Phase 2: Release the code to current production
+
+- [ ] Tag `main` and push the tag:
+
+  ```sh
+  git switch main && git pull
+  git tag release-2026-12-09 && git push origin release-2026-12-09
+  ```
+
+- [ ] Check that Blueprint Auto Sync is off, then deploy the backend and the portal by
+      hand (**Manual Deploy → Deploy latest commit**).
+- [ ] `curl <backend>/health`: status ok, database ok, every listener
+      `"listening": true`.
+- [ ] Smoke test:
+  - Forward a post: the draft appears in the master channel.
+  - Press Publish now: it reaches a destination channel.
+  - Post in a listened channel: it is picked up.
+- [ ] Watch the logs for an hour for pool timeouts. The new code holds 14 of the
+      pooler's 15 connections, and the old and the new process overlap during a deploy.
+
+Rollback: redeploy the tag made in Phase 1. This batch has no new migrations, so the
+older code runs on the same schema.
+
+`set-webhook` is not needed here: the kinds of update are unchanged.
+
+### Phase 3: Move to Singapore (planned outage, quiet hour)
+
+#### Before the outage
+
+- [ ] Add a payment method to the Render workspace.
+- [ ] Create the Supabase project in ap-southeast-1 (Singapore) and run
+      `check-listen-notify` against its session pooler URL
+      ([deployment-render.md](deployment-render.md), step 1.4).
+- [ ] Leave the pooler's pool size at 15. Ticket 09 says about 40, but the settings that
+      landed need 14.
+- [ ] Create the new Render service in Singapore on Starter, pointed at the new, empty
+      database. Check `/health`, then suspend it.
+- [ ] Copy the environment from the old service. `CREDENTIALS_MASTER_KEY` must be
+      identical, or every operator has to paste their Daraz cookies again and reconnect
+      their listener.
+- [ ] Rehearse the dump and restore once, at database level only, to time it. Empty the
+      new database afterwards.
+- [ ] Tell the operators the window.
+
+#### Cutover
+
+Keep it under 30 minutes, the catch-up window: posts older than that when the listener
+reconnects are not picked up.
+
+1. Suspend the old service, so nothing writes and no listener session is open in two
+   places.
+2. Dump the old database and restore it into the new one.
+3. Resume the new service. It runs the migrations and starts.
+4. Run `set-webhook` with the new URL and the new service's `TELEGRAM_WEBHOOK_SECRET`
+   ([deployment-render.md](deployment-render.md), step 6).
+5. Point the portal's `/api/*` rewrite at the new backend. The portal's host does not
+   change, so @BotFather's login domain stays.
+6. Point cron-job.org at the new URL and set it to every minute.
+
+#### Check
+
+- [ ] A forwarded post becomes a draft.
+- [ ] The listener reconnects and catches up.
+- [ ] A Daraz connection still tests fine.
+- [ ] Publish now reaches a destination channel.
+- [ ] The portal login survives a reload.
+- [ ] The 20 round trips, measured again. Write the median in ticket 09.
+
+#### Rollback
+
+Suspend the new service, resume the old one, and point the webhook, the rewrite and the
+cron back. Anything written to the new database in between is lost, so decide within the
+first few minutes.
+
+### Phase 4: Afterwards
+
+- [ ] Add a cron-job.org job calling `GET <backend>/health` every 5 minutes, with
+      failure notifications on. Nothing watches production today.
+- [ ] After the first busy hour, read Render's CPU and memory graphs. Move to the 1 CPU,
+      2 GB instance ($25 a month) only if CPU sits at its limit.
+- [ ] Reset `development` to `main` and delete the landed local branches
+      ([branching.md](branching.md), "Release", step 5).
+- [ ] After a week, delete the old Render service and the Tokyo project.
+- [ ] Tick ticket 09 and sprint 2 ticket 01, and write the measured figures into
+      tickets 01, 09 and 11.
+
+### What most likely goes wrong
+
+- **Two processes on one listener session.** Never run the old and the new backend
+  against real data at once: Telegram may end the session.
+- **Restoring into a database the new service has already migrated.** The restore then
+  conflicts, which is why the new database is emptied before the cutover.
+- **A Blueprint sync.** With Auto Sync on and `render.yaml` unmerged, a push to `main`
+  puts the service back on the free plan.
