@@ -18,7 +18,8 @@ at the end: [This release](#this-release-the-campaign-burst-code-and-the-move-to
 
 | | Production |
 |---|---|
-| Backend plan | The cheapest paid web service: `0.5c-512mb` (its older name, `starter`, still works), $7 a month, 0.5 CPU and 512 MB. It needs a payment method on the Render workspace. |
+| Backend plan | The 1 CPU, 2 GB web service, $25 a month (decided on 2026-12-08, for more jobs at once in a campaign burst). The cheapest paid one, `0.5c-512mb` at $7 a month, also never sleeps. Either needs a payment method on the Render workspace. |
+| Instances | Exactly one. No autoscaling and no manual scaling: see "One instance only" under "Things to know". |
 | Sleeping | None, so no keep-awake ping. The 6-hourly `/tick` job stays for timed work. |
 | Portal | A Render static site, as in the guide. |
 | Database | Supabase, as in the guide. The free plan works. A free project pauses after a long period without activity; resume it in the Supabase dashboard. |
@@ -84,6 +85,14 @@ Roll back by redeploying the previous tag. The database is not rolled back.
 - **Secrets.** "Changing secrets" in [deployment-render.md](deployment-render.md) says
   what to do after changing each one. Changing `CREDENTIALS_MASTER_KEY` makes every
   operator paste their Daraz cookies again and reconnect their listener.
+- **One instance only.** The backend is built to run as one process. A second instance
+  would open each operator's listener session a second time (`app/listener/runtime.py`:
+  "Only one process may run the listener"), let twice Telegram's limit through to a
+  channel and halve the gap between Daraz calls (both are counted in memory, per
+  process), and ask for more database connections than the pooler has. Keep the instance
+  count at 1 and autoscaling off. To do more at once, raise the job concurrencies on the
+  one instance ([deployment-render.md](deployment-render.md), "Job queues and database
+  connections").
 - **Going back to free.** The plan can be changed back at any time; listening then needs
   the keep-awake ping from [deployment-testing.md](deployment-testing.md) and loses its
   reliability.
@@ -115,10 +124,14 @@ them.
    still say every 6 hours. Re-queuing stuck drafts and resuming publishes happen on
    `/tick`, so "within minutes" needs the one-minute tick.
 
+4. **Instance.** Decided on 2026-12-08: the 1 CPU, 2 GB instance at $25 a month, one
+   instance, no autoscaling ("One instance only" above).
+
 ### Phase 1: Prepare (no production impact)
 
 - [ ] Open the ticket 09 pull request from `chore/09-singapore-paid-hosting`:
-  - `render.yaml`: `region: singapore` and the paid plan.
+  - `render.yaml`: `region: singapore`, the $25 plan and one instance, with no
+    autoscaling block.
   - Both deployment guides: the move runbook.
   - ADR-0002: the dated consequence.
   - [deployment-testing.md](deployment-testing.md) tells its Blueprint to keep
@@ -133,6 +146,9 @@ them.
   ```
 
 - [ ] Try the build locally with `compose.prod.yml`, which runs what Render runs.
+- [ ] Run the burst test once more with the raised pools and concurrencies from Phase 3
+      set in `backend/.env`, against a local Postgres. It shows whether they hold
+      together, not how fast production will be.
 - [ ] Tag what production runs now. The repo has no tags, so there is no named rollback
       target. Read the deployed commit in Render and tag it, for example
       `release-2026-12-05`.
@@ -174,11 +190,27 @@ older code runs on the same schema.
 - [ ] Create the Supabase project in ap-southeast-1 (Singapore) and run
       `check-listen-notify` against its session pooler URL
       ([deployment-render.md](deployment-render.md), step 1.4).
-- [ ] Leave the pooler's pool size at 15. Ticket 09 says about 40, but the settings that
-      landed need 14.
-- [ ] Create the new Render service in Singapore on Starter, pointed at the new, empty
+- [ ] Set the pooler's pool size to 40 (Supabase → **Database settings** → **Connection
+      pooling**), if the free plan allows it; if not, keep 15 and the default settings.
+- [ ] Create the new Render service in Singapore on the 1 CPU, 2 GB instance ($25 a
+      month), with one instance and autoscaling off, pointed at the new, empty
       database. Check `/health`, then suspend it.
-- [ ] Copy the environment from the old service. `CREDENTIALS_MASTER_KEY` must be
+- [ ] With the pool size at 40, set these on the new service. They are starting values,
+      not measured ones: the service holds 35 of the 40 connections, and the four
+      concurrencies together (21) stay below the app's pool (25).
+
+      | Variable | Default | Start with |
+      |---|---|---|
+      | `DATABASE_CONNECTION_LIMIT` | 15 | 40 |
+      | `DATABASE_POOL_SIZE` | 5 | 20 |
+      | `DATABASE_MAX_OVERFLOW` | 2 | 5 |
+      | `JOBS_POOL_SIZE` | 3 | 6 |
+      | `JOBS_CONVERSION_CONCURRENCY` | 2 | 6 |
+      | `JOBS_PUBLISHING_CONCURRENCY` | 3 | 8 |
+      | `JOBS_REPLIES_CONCURRENCY` | 2 | 4 |
+      | `JOBS_RESULTS_CONCURRENCY` | 2 | 3 |
+
+- [ ] Copy the rest of the environment from the old service. `CREDENTIALS_MASTER_KEY` must be
       identical, or every operator has to paste their Daraz cookies again and reconnect
       their listener.
 - [ ] Rehearse the dump and restore once, at database level only, to time it. Empty the
@@ -219,8 +251,10 @@ first few minutes.
 
 - [ ] Add a cron-job.org job calling `GET <backend>/health` every 5 minutes, with
       failure notifications on. Nothing watches production today.
-- [ ] After the first busy hour, read Render's CPU and memory graphs. Move to the 1 CPU,
-      2 GB instance ($25 a month) only if CPU sits at its limit.
+- [ ] After the first busy hour, read Render's CPU and memory graphs and the logs. If
+      CPU has room and drafts still wait, raise the concurrencies and the pools together.
+      More workers do not pass the two limits that stay: 20 messages a minute per
+      channel, and the gap between Daraz calls.
 - [ ] Reset `development` to `main` and delete the landed local branches
       ([branching.md](branching.md), "Release", step 5).
 - [ ] After a week, delete the old Render service and the Tokyo project.
