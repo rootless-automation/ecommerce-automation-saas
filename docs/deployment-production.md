@@ -22,7 +22,7 @@ at the end: [This release](#this-release-the-campaign-burst-code-and-the-move-to
 | Instances | Exactly one. No autoscaling and no manual scaling: see "One instance only" under "Things to know". |
 | Sleeping | None, so no keep-awake ping. The 6-hourly `/tick` job stays for timed work. |
 | Portal | A Render static site, as in the guide. |
-| Database | Supabase, as in the guide. The free plan works. A free project pauses after a long period without activity; resume it in the Supabase dashboard. |
+| Database | Supabase, as in the guide. The free plan works. A free project pauses after a long period without activity; resume it in the Supabase dashboard |
 | Catch-up window | The default, 30 minutes, covers deploys and restarts. |
 
 ## The steps, and what differs
