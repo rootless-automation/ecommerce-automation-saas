@@ -24,11 +24,12 @@ WebSockets/SSE (nothing needs live updates yet). WhatsApp (Node.js, Baileys) is 
 
 # Deployment
 
-[`docs/deployment-render.md`](docs/deployment-render.md) deploys the system to Render and
-Supabase, step by step. Two pages say what differs per environment:
-[`docs/deployment-testing.md`](docs/deployment-testing.md) (free, for development and
-testing) and [`docs/deployment-production.md`](docs/deployment-production.md) (paid, never
-sleeps).
+Two step-by-step guides, each complete on its own:
+[`docs/deployment-production.md`](docs/deployment-production.md) (the client's
+environment: paid, never sleeps) and
+[`docs/deployment-testing.md`](docs/deployment-testing.md) (free, for a closed test).
+[`docs/deployment-render.md`](docs/deployment-render.md) is the reference behind both:
+every setting, later deploys and troubleshooting.
 
 # User manual
 

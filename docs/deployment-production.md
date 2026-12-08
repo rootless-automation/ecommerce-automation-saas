@@ -1,271 +1,341 @@
-# Deploying production (paid plan, never sleeps)
+# Deploying production, step by step
 
-The environment the client's operators use. The backend runs on a paid Render plan that
-never sleeps, so the listener keeps its Telegram connections open
-([ADR-0002](adr/0002-render-free-tier-hosting.md), Phase 2 note;
-[ADR-0005](adr/0005-listener-connection-forwards-to-the-bot.md)). For a free environment
-to develop and test on, see [deployment-testing.md](deployment-testing.md).
+How to put the system the client's operators use on hosting, from nothing, on the
+project's own GitHub, Render, Supabase and cron-job.org accounts. Follow the steps in
+order; each ends with a check.
 
-The steps themselves are in [deployment-render.md](deployment-render.md). This page says
-what to do differently at each one. Prices and plan names come from
-[research/keep-awake-with-cron-job-org.md](research/keep-awake-with-cron-job-org.md),
-which read Render's pages on 2026-12-06; check them again before paying.
+This page is complete on its own. [deployment-render.md](deployment-render.md) has the
+reference behind it (every setting, and troubleshooting), and
+[deployment-testing.md](deployment-testing.md) describes a free environment to test on.
 
-The plan for the release now due, the campaign-burst code and the move to Singapore, is
-at the end: [This release](#this-release-the-campaign-burst-code-and-the-move-to-singapore).
+## What you end up with
 
-## What differs from the free setup
+| Part | Where | Notes |
+|---|---|---|
+| Backend: portal API, Telegram webhook, `/tick`, job workers, listener | Render web service `affiliate-backend`, Singapore, the 1 CPU, 2 GB instance ($25 a month), one instance | Defined in [`render.yaml`](../render.yaml). Never sleeps, so the listener keeps its Telegram connections open. |
+| Portal | Render static site (free) | Its `/api/*` is rewritten to the backend, so both share one origin and the session cookie is first-party. |
+| Database: data, job queue, link cache | Supabase Postgres, Singapore (ap-southeast-1), free plan | Reached through the **session pooler**. |
+| Timed work | cron-job.org calls `POST /tick` every minute | Resumes interrupted sends, re-queues drafts stuck converting, checks Daraz sessions when due, prunes old records. |
+| Monitoring | cron-job.org calls `GET /health` every 5 minutes | Emails you when it fails. |
 
-| | Production |
-|---|---|
-| Backend plan | The 1 CPU, 2 GB web service, $25 a month (decided on 2026-12-08, for more jobs at once in a campaign burst). The cheapest paid one, `0.5c-512mb` at $7 a month, also never sleeps. Either needs a payment method on the Render workspace. |
-| Instances | Exactly one. No autoscaling and no manual scaling: see "One instance only" under "Things to know". |
-| Sleeping | None, so no keep-awake ping. The 6-hourly `/tick` job stays for timed work. |
-| Portal | A Render static site, as in the guide. |
-| Database | Supabase, as in the guide. The free plan works. A free project pauses after a long period without activity; resume it in the Supabase dashboard |
-| Catch-up window | The default, 30 minutes, covers deploys and restarts. |
+The steps use these names. Replace them with the real ones Render gives you:
 
-## The steps, and what differs
+- `<backend>`: the backend's URL, e.g. `https://affiliate-backend.onrender.com`
+- `<portal>`: the portal's URL, e.g. `https://affiliate-portal.onrender.com`
 
-Follow [deployment-render.md](deployment-render.md) from step 1 to step 9 with these
-differences.
+## Before you start
 
-| Step | Difference |
-|---|---|
-| Before you start | Add a payment method to the Render workspace. |
-| 2. Secrets | Generate new ones for production and keep them in a password manager. Never reuse a test or local `CREDENTIALS_MASTER_KEY`. |
-| 3. Backend | After the Blueprint is applied, put the service on the paid plan: see "Putting the backend on the paid plan" below. |
-| 3.5 and 9 | Ignore the notes about the first request after a sleep being slow: the service doesn't sleep. |
-| 5 and 6 | Use the production bot, and never run the local tunnel with its token: `docker compose --profile tunnel up` points the bot's webhook at your machine and production stops getting updates. |
-| 8. Tick | The 6-hourly `/tick` job only. No keep-awake job. |
-| 9. Live check | Replace the "wait until the backend sleeps" check with the ones under "Check that it never sleeps". |
+Have these ready:
 
-### Putting the backend on the paid plan
+- [ ] The repo on GitHub with `main` up to date, and the checks passing on it
+      ([branching.md](branching.md), "The checks").
+- [ ] A Render account connected to that GitHub account, with a **payment method** on
+      the workspace. The backend's instance is paid.
+- [ ] A Supabase account and a cron-job.org account.
+- [ ] The production bot's token from @BotFather. Use a bot that nothing else uses: a bot
+      has one webhook and one login domain.
+- [ ] The system's Telegram application: `api_id` and `api_hash` from
+      <https://my.telegram.org> → **API development tools**, created under the system
+      owner's account. The listener needs them.
+- [ ] The system owner's numeric Telegram ID (from @userinfobot).
+- [ ] The local Docker setup from [`backend/README.md`](../backend/README.md). The
+      one-off commands (check the database, set the webhook, allowlist) run from it.
+- [ ] A password manager for the secrets.
 
-`render.yaml` still says `plan: free`; changing it is sprint 2 ticket 01
-(`.scratch/sprint-2/issues/01-always-on-hosting.md`).
+If an earlier deployment still runs anywhere with this bot's token or with operators'
+listener accounts connected, suspend it first. Otherwise it keeps answering for the bot,
+or forwards the same posts a second time.
 
-- **Once ticket 01 has landed**, the Blueprint creates the service on the paid plan and
-  there is nothing more to do.
-- **Until then**, change the backend's instance type in the Render dashboard and set **Auto Sync** to **No** on the Blueprint's **Settings** page.
-  Without that, the next push to `main` syncs the Blueprint and puts the service back on
-  the free plan: Render's docs say that when dashboard changes "conflict with
-  Blueprint-defined configuration, the next Blueprint sync overwrites them".
+## 1. Create the database (Supabase)
 
-## Check that it never sleeps
+1. Create a project in **Southeast Asia (Singapore)**, `ap-southeast-1`. Save the
+   database password. A region cannot be changed later.
+2. Open **Database settings → Connection pooling** and set the **pool size** to **40**.
+   If the plan refuses 40, leave it at 15 and skip the table in step 3.5.
+3. Open **Connect** and copy the **Session pooler** connection string (port **5432**).
+   - Not the direct connection: Render has no IPv6, and Supabase's direct host is IPv6
+     only.
+   - Not the transaction pooler (port 6543): it doesn't support `LISTEN`, which the job
+     queue uses.
+4. Put the password into the string. If it contains `@`, `:`, `/` or `#`, URL-encode it.
+   This string is `DATABASE_URL`.
+5. Check it:
 
+   ```sh
+   cd backend
+   docker compose run --rm -e DATABASE_URL='<session pooler URL>' backend \
+     python -m app.cli check-listen-notify
+   ```
+
+   If it fails, you will set `JOBS_LISTEN_NOTIFY=false` in step 3.
+
+You don't create any tables. The backend runs its migrations every time it starts.
+
+## 2. Generate the secrets
+
+Generate both on your machine and save them in the password manager:
+
+```sh
+# CREDENTIALS_MASTER_KEY: encrypts the operators' Daraz cookies and listener sessions.
+python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"
+
+# TICK_SECRET: cron-job.org sends it to /tick.
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Never reuse a local or test `CREDENTIALS_MASTER_KEY`. If it is ever lost or changed,
+every operator has to paste their Daraz cookies again and reconnect their listener.
+
+## 3. Deploy the backend (Render Blueprint)
+
+1. In Render: **New → Blueprint**, pick the repo and the branch `main`. Render reads
+   `render.yaml` and offers the `affiliate-backend` web service.
+2. Enter the values it asks for:
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | The session pooler URL from step 1 |
+   | `TELEGRAM_BOT_TOKEN` | The production bot's token |
+   | `CREDENTIALS_MASTER_KEY` | From step 2 |
+   | `TICK_SECRET` | From step 2 |
+   | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | The system's Telegram application |
+   | `OWNER_TELEGRAM_ID` | The system owner's Telegram ID |
+   | `TELEGRAM_BOT_USERNAME` | The bot's username, without `@` |
+
+   Render generates `TELEGRAM_WEBHOOK_SECRET` itself.
+3. Apply. Render builds with `pip install .` and starts with
+   `alembic upgrade head && uvicorn …`, so the migrations run first.
+4. Open the service and confirm what the Blueprint set:
+   - **Region:** Singapore.
+   - **Instance type:** Standard (1 CPU, 2 GB).
+   - **Scaling:** 1 instance, autoscaling off. Never raise it: see
+     [One instance only](#one-instance-only).
+   - **Auto-Deploy:** off.
+5. If the pooler's pool size is 40 (step 1.2), add these under **Environment** and save.
+   Saving redeploys. They let the service run 21 jobs at once instead of 9: see
+   [How many workers run](#how-many-workers-run).
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_CONNECTION_LIMIT` | 40 |
+   | `DATABASE_POOL_SIZE` | 20 |
+   | `DATABASE_MAX_OVERFLOW` | 5 |
+   | `JOBS_POOL_SIZE` | 6 |
+   | `JOBS_CONVERSION_CONCURRENCY` | 6 |
+   | `JOBS_PUBLISHING_CONCURRENCY` | 8 |
+   | `JOBS_REPLIES_CONCURRENCY` | 4 |
+   | `JOBS_RESULTS_CONCURRENCY` | 3 |
+
+   Add `JOBS_LISTEN_NOTIFY` = `false` here too, only if the check in step 1.5 failed.
+6. Check it: `curl <backend>/health` prints `"status":"ok"` and `"database":"ok"`.
+
+If the service refuses to start, read its log: when the pools ask for more connections
+than `DATABASE_CONNECTION_LIMIT`, it says which numbers to change.
+
+## 4. Deploy the portal (Render static site)
+
+`render.yaml` has no portal, so create it in the dashboard:
+
+1. **New → Static Site**, pick the same repo and the branch `main`.
+2. Settings:
+
+   | Setting | Value |
+   |---|---|
+   | Root directory | `portal` |
+   | Build command | `npm ci && npm run build` |
+   | Publish directory | `dist` |
+   | Environment variable | `NODE_VERSION` = `22.16.0` (the same as `portal/Dockerfile`) |
+   | Auto-Deploy | Off |
+
+3. Under **Redirects/Rewrites**, add:
+
+   | Source | Destination | Action |
+   |---|---|---|
+   | `/api/*` | `<backend>/api/*` | Rewrite |
+
+   **Rewrite**, not Redirect: the browser must get the backend's answer at the portal's
+   own URL, or the login does not last.
+4. Deploy, then open `<portal>/api/auth/config`. It shows the bot's ID. If you get the
+   portal's HTML or a 404, the rewrite isn't working.
+
+## 5. Register the login domain (@BotFather)
+
+In @BotFather send `/setdomain`, pick the production bot, and send the portal's host
+without `https://` (e.g. `affiliate-portal.onrender.com`).
+
+## 6. Point the bot's webhook at the backend
+
+Copy `TELEGRAM_WEBHOOK_SECRET` from the backend's **Environment** page on Render, then:
+
+```sh
+cd backend
+docker compose run --rm \
+  -e DATABASE_URL='<session pooler URL>' \
+  -e TELEGRAM_BOT_TOKEN='<bot token>' \
+  -e TELEGRAM_WEBHOOK_SECRET='<value from Render>' \
+  backend python -m app.cli set-webhook --url <backend>/telegram/webhook
+```
+
+Check it:
+
+```sh
+curl https://api.telegram.org/bot<bot token>/getWebhookInfo
+```
+
+Its `url` is `<backend>/telegram/webhook` and there is no `last_error_message`.
+
+> **Warning.** Never run the local tunnel (`docker compose --profile tunnel up`, or
+> `COMPOSE_PROFILES=tunnel` in `.env`) with the production bot's token. It points the
+> webhook at your machine and production stops getting updates. Keep a separate bot for
+> local work.
+
+## 7. Let the system owner in
+
+1. Allowlist the owner in the production database:
+
+   ```sh
+   docker compose run --rm -e DATABASE_URL='<session pooler URL>' backend \
+     python -m app.cli allowlist --telegram-id <owner's Telegram ID>
+   ```
+
+2. In Telegram, open the bot and press **Start**, so that it can send you access
+   requests.
+3. Open `<portal>`, click **Log in with Telegram**, and confirm. The portal shows
+   **Logged in as \<your name\>**. Reload: you are still logged in.
+4. Set a **master channel**: create a private channel, add the bot as an admin with
+   **Post messages**, and enter its chat ID in the portal's **Master channel** card
+   ([user manual](user-manual.md), B2).
+
+## 8. Schedule the tick and the monitor (cron-job.org)
+
+Create two jobs.
+
+| Field | Tick | Monitor |
+|---|---|---|
+| URL | `<backend>/tick` | `<backend>/health` |
+| Method | `POST` | `GET` |
+| Header | `X-Tick-Secret: <TICK_SECRET>` | none |
+| Schedule | Every minute | Every 5 minutes |
+| Notifications | On failure | On failure |
+| Save responses | Off | Off |
+
+Run the tick once by hand. It answers `200 {"ok": true}`; a 401 means the secret doesn't
+match.
+
+## 9. Live check
+
+Do all of these before telling the client it is ready.
+
+- [ ] Forward a post with a Daraz link to the bot: the draft appears in your master
+      channel with its review buttons.
+- [ ] A Telegram account that isn't allowlisted messages the bot: no reply.
+- [ ] In the portal, connect Daraz (paste cookies, then **Test connection**) and add a
+      destination channel. Both show their status.
+- [ ] Press **Publish now** on a draft: it reaches the destination channel, and the
+      review summary shows the result.
+- [ ] Connect a listener account in the portal and switch a channel to listened. Post in
+      that channel: the draft appears in the master channel.
+- [ ] `curl <backend>/health`: under `listeners`, `"listening": true`; under
+      `master_channels`, your channel's status is fine.
 - [ ] Leave the backend without traffic for an hour, then `curl <backend>/health`: it
-      answers at once (ticket 01's acceptance check).
-- [ ] In that answer, each connected operator under `listeners` has `"listening": true`.
-- [ ] Post in a listened channel: the draft appears in the operator's master channel.
-- [ ] The Render dashboard shows the paid instance type on the backend.
+      answers at once.
+- [ ] The Render dashboard shows Singapore, the Standard instance and 1 instance on the
+      backend.
 
-## Releasing
+## 10. Tag the release
 
-Auto-deploy is off on both services. A release is tagged on `main` and deployed by hand:
-[branching.md](branching.md), "Release", and [deployment-render.md](deployment-render.md),
-"Routine deploys". After a deploy:
+Tag what is now live, so that there is a named version to roll back to:
 
-- Run `set-webhook` again if the release handles a new kind of Telegram update (step 6).
-- Check `/health`, and that each listener is listening again.
+```sh
+git switch main && git pull
+git tag release-2026-12-09 && git push origin release-2026-12-09
+```
 
-Roll back by redeploying the previous tag. The database is not rolled back.
+## 11. Bring the operators in
+
+1. Each operator opens `<portal>` and requests access from the login page. The owner
+   approves in Telegram ([user manual](user-manual.md), A5).
+2. Each operator then sets up, in this order: their master channel, their Daraz
+   connection, their destination channels, their listener account and listened channels.
+   The [user manual](user-manual.md) covers each.
+3. A newly listened channel starts in *Manual*. Let an operator watch a day of drafts
+   before switching channels to *Auto-publish when clean*.
+
+## How many workers run
+
+One Render instance runs one process. Inside it:
+
+- the web server, which answers the portal, Telegram's webhook and `/tick`;
+- the listener, with one Telegram connection per operator's listener account;
+- four job queues, each with its own workers, so that one kind of job never waits behind
+  another.
+
+| Queue | What it does | Default | With step 3.5 |
+|---|---|---|---|
+| Conversion (`JOBS_CONVERSION_CONCURRENCY`) | Turns forwarded posts into drafts | 2 | 6 |
+| Publishing (`JOBS_PUBLISHING_CONCURRENCY`) | Sends drafts to destination channels | 3 | 8 |
+| Replies (`JOBS_REPLIES_CONCURRENCY`) | Button answers, notes, alerts, edits | 2 | 4 |
+| Results (`JOBS_RESULTS_CONCURRENCY`) | Shows converted drafts and result lines in the master channel | 2 | 3 |
+| **Jobs at once** | | **9** | **21** |
+
+The values in step 3.5 are a starting point, not a measurement. After the first busy
+hour, read Render's CPU and memory graphs and the logs. If CPU has room and drafts still
+wait, raise the concurrencies, and the pools with them
+([deployment-render.md](deployment-render.md), "Job queues and database connections",
+has the rules the numbers must keep).
+
+More workers do not pass two limits, which stay by design:
+
+- Telegram: 20 messages a minute to one channel. One master channel shows about 7 to 10
+  drafts a minute, however many workers there are.
+- Daraz: a pause between one operator's calls to the link generator.
+
+### One instance only
+
+The backend is built to run as one process. Never raise the instance count and never
+switch autoscaling on. A second instance would:
+
+- open each operator's listener session a second time (`app/listener/runtime.py`: "Only
+  one process may run the listener"), so Telegram may end the session, or a post is
+  forwarded twice;
+- let twice Telegram's limit through to a channel and halve the pause between Daraz
+  calls, because both are counted in memory, per process;
+- ask for more database connections than the pooler has.
+
+To do more at once, raise the concurrencies on the one instance, or move it to a larger
+instance type.
+
+## Releasing a new version
+
+Auto-deploy is off on both services. For each release:
+
+1. Land the batch on `main`, run the checks, tag it and push the tag
+   ([branching.md](branching.md), "Release").
+2. In Render, on the backend and then on the portal: **Manual Deploy → Deploy latest
+   commit**. The backend runs any new migrations as it starts.
+3. Run step 6 again if the release handles a new kind of Telegram update.
+4. `curl <backend>/health`, and check that every listener is listening again.
+
+Roll back with Render's **Rollback**, or by deploying the previous tag. The database is
+not rolled back; additive migrations are what keep the older code working on the newer
+schema.
 
 ## Things to know
 
 - **Deploys and the listener.** Render keeps the old instance running for a short time
-  after the new one is live, so two processes may hold the same listener session at once.
-  Whether Telegram then ends that session, which would show as an expired listener
-  connection in the portal, has not been checked (open question 5 in the research note).
-  After each deploy, look at the portal's Listener card or `/health`.
-- **Monitoring.** Nothing watches production today. A cron-job.org job calling
-  `GET <backend>/health` every 5 minutes, with failure notifications on and "save
-  responses" off, would report an outage by email. It is optional here, since the service
-  doesn't need waking.
+  after the new one is live, so two processes may hold the same listener session for a
+  moment. Whether Telegram then ends that session has not been checked. After each
+  deploy, look at the portal's Listener card or `/health`.
+- **The catch-up window.** A post made while the backend is down is picked up when the
+  listener reconnects, if it is younger than the catch-up window (30 minutes by default).
+  Keep deploys and outages shorter than that.
+- **Blueprint sync.** `render.yaml` is what Render keeps the backend's region, plan and
+  instance count at. A change made to those in the dashboard is overwritten at the next
+  sync, so change the file.
+- **Supabase's free plan.** A free project pauses after a long period without activity;
+  with a tick every minute that does not happen. It has no backups you can restore from:
+  buy Supabase Pro when the data must not be lost.
 - **Secrets.** "Changing secrets" in [deployment-render.md](deployment-render.md) says
-  what to do after changing each one. Changing `CREDENTIALS_MASTER_KEY` makes every
-  operator paste their Daraz cookies again and reconnect their listener.
-- **One instance only.** The backend is built to run as one process. A second instance
-  would open each operator's listener session a second time (`app/listener/runtime.py`:
-  "Only one process may run the listener"), let twice Telegram's limit through to a
-  channel and halve the gap between Daraz calls (both are counted in memory, per
-  process), and ask for more database connections than the pooler has. Keep the instance
-  count at 1 and autoscaling off. To do more at once, raise the job concurrencies on the
-  one instance ([deployment-render.md](deployment-render.md), "Job queues and database
-  connections").
-- **Going back to free.** The plan can be changed back at any time; listening then needs
-  the keep-awake ping from [deployment-testing.md](deployment-testing.md) and loses its
-  reliability.
-
-## This release: the campaign-burst code and the move to Singapore
-
-A one-off plan, written on 2026-12-08 from the repo alone: Render, Supabase and the
-commit production runs were not looked at. Once the move is done, cut this section down
-to what stays true and bring the rest of this page in line with it (the region, the plan,
-the tick interval).
-
-Production today is the backend on Render's free instance in Oregon and the database in
-Tokyo. This deployment is two changes: releasing the burst code, and moving both to
-Singapore on a paid instance
-([ticket 09](../.scratch/campaign-burst/issues/09-move-backend-and-database-to-singapore.md)).
-Do them as two separate steps a day apart, so that a problem can be traced to one of
-them.
-
-### Decide first
-
-1. **What ships.** Tickets 02, 03, 04, 05, 08, 11 (automated part) and 12 are on `main`.
-   Tickets 06, 07 (Daraz pacing) and 10 (backlog notice) are not built. Suggested: ship
-   without them. None of the landed work depends on them, and the fixed Daraz gap stays
-   as it is.
-2. **When.** Ticket 09 says a quiet hour, not during a campaign. If the operators expect
-   a 12.12 campaign, the move must be finished and watched for a day before it, or wait
-   until after.
-3. **Tick interval.** The spec says every minute after the move; the deployment guides
-   still say every 6 hours. Re-queuing stuck drafts and resuming publishes happen on
-   `/tick`, so "within minutes" needs the one-minute tick.
-
-4. **Instance.** Decided on 2026-12-08: the 1 CPU, 2 GB instance at $25 a month, one
-   instance, no autoscaling ("One instance only" above).
-
-### Phase 1: Prepare (no production impact)
-
-- [ ] Open the ticket 09 pull request from `chore/09-singapore-paid-hosting`:
-  - `render.yaml`: `region: singapore`, the $25 plan and one instance, with no
-    autoscaling block.
-  - Both deployment guides: the move runbook.
-  - ADR-0002: the dated consequence.
-  - [deployment-testing.md](deployment-testing.md) tells its Blueprint to keep
-    `plan: free`, so it needs a line on how the test service stays free.
-- [ ] Run the checks on `main` after it lands, from `backend/`:
-
-  ```sh
-  docker compose run --rm backend alembic heads   # expect exactly one line
-  docker compose run --rm backend pytest
-  docker compose run --rm backend pytest -m burst -s
-  docker compose run --rm portal npm run build
-  ```
-
-- [ ] Try the build locally with `compose.prod.yml`, which runs what Render runs.
-- [ ] Run the burst test once more with the raised pools and concurrencies from Phase 3
-      set in `backend/.env`, against a local Postgres. It shows whether they hold
-      together, not how fast production will be.
-- [ ] Tag what production runs now. The repo has no tags, so there is no named rollback
-      target. Read the deployed commit in Render and tag it, for example
-      `release-2026-12-05`.
-- [ ] Do the live burst on the testing deployment (ticket 11's open box). Write down the
-      times and any 429 or FloodWait.
-- [ ] Measure the baseline on production: the 20 `select 1` round trips from ticket 09,
-      and whatever ticket 01 still lacks.
-
-### Phase 2: Release the code to current production
-
-- [ ] Tag `main` and push the tag:
-
-  ```sh
-  git switch main && git pull
-  git tag release-2026-12-09 && git push origin release-2026-12-09
-  ```
-
-- [ ] Check that Blueprint Auto Sync is off, then deploy the backend and the portal by
-      hand (**Manual Deploy → Deploy latest commit**).
-- [ ] `curl <backend>/health`: status ok, database ok, every listener
-      `"listening": true`.
-- [ ] Smoke test:
-  - Forward a post: the draft appears in the master channel.
-  - Press Publish now: it reaches a destination channel.
-  - Post in a listened channel: it is picked up.
-- [ ] Watch the logs for an hour for pool timeouts. The new code holds 14 of the
-      pooler's 15 connections, and the old and the new process overlap during a deploy.
-
-Rollback: redeploy the tag made in Phase 1. This batch has no new migrations, so the
-older code runs on the same schema.
-
-`set-webhook` is not needed here: the kinds of update are unchanged.
-
-### Phase 3: Move to Singapore (planned outage, quiet hour)
-
-#### Before the outage
-
-- [ ] Add a payment method to the Render workspace.
-- [ ] Create the Supabase project in ap-southeast-1 (Singapore) and run
-      `check-listen-notify` against its session pooler URL
-      ([deployment-render.md](deployment-render.md), step 1.4).
-- [ ] Set the pooler's pool size to 40 (Supabase → **Database settings** → **Connection
-      pooling**), if the free plan allows it; if not, keep 15 and the default settings.
-- [ ] Create the new Render service in Singapore on the 1 CPU, 2 GB instance ($25 a
-      month), with one instance and autoscaling off, pointed at the new, empty
-      database. Check `/health`, then suspend it.
-- [ ] With the pool size at 40, set these on the new service. They are starting values,
-      not measured ones: the service holds 35 of the 40 connections, and the four
-      concurrencies together (21) stay below the app's pool (25).
-
-      | Variable | Default | Start with |
-      |---|---|---|
-      | `DATABASE_CONNECTION_LIMIT` | 15 | 40 |
-      | `DATABASE_POOL_SIZE` | 5 | 20 |
-      | `DATABASE_MAX_OVERFLOW` | 2 | 5 |
-      | `JOBS_POOL_SIZE` | 3 | 6 |
-      | `JOBS_CONVERSION_CONCURRENCY` | 2 | 6 |
-      | `JOBS_PUBLISHING_CONCURRENCY` | 3 | 8 |
-      | `JOBS_REPLIES_CONCURRENCY` | 2 | 4 |
-      | `JOBS_RESULTS_CONCURRENCY` | 2 | 3 |
-
-- [ ] Copy the rest of the environment from the old service. `CREDENTIALS_MASTER_KEY` must be
-      identical, or every operator has to paste their Daraz cookies again and reconnect
-      their listener.
-- [ ] Rehearse the dump and restore once, at database level only, to time it. Empty the
-      new database afterwards.
-- [ ] Tell the operators the window.
-
-#### Cutover
-
-Keep it under 30 minutes, the catch-up window: posts older than that when the listener
-reconnects are not picked up.
-
-1. Suspend the old service, so nothing writes and no listener session is open in two
-   places.
-2. Dump the old database and restore it into the new one.
-3. Resume the new service. It runs the migrations and starts.
-4. Run `set-webhook` with the new URL and the new service's `TELEGRAM_WEBHOOK_SECRET`
-   ([deployment-render.md](deployment-render.md), step 6).
-5. Point the portal's `/api/*` rewrite at the new backend. The portal's host does not
-   change, so @BotFather's login domain stays.
-6. Point cron-job.org at the new URL and set it to every minute.
-
-#### Check
-
-- [ ] A forwarded post becomes a draft.
-- [ ] The listener reconnects and catches up.
-- [ ] A Daraz connection still tests fine.
-- [ ] Publish now reaches a destination channel.
-- [ ] The portal login survives a reload.
-- [ ] The 20 round trips, measured again. Write the median in ticket 09.
-
-#### Rollback
-
-Suspend the new service, resume the old one, and point the webhook, the rewrite and the
-cron back. Anything written to the new database in between is lost, so decide within the
-first few minutes.
-
-### Phase 4: Afterwards
-
-- [ ] Add a cron-job.org job calling `GET <backend>/health` every 5 minutes, with
-      failure notifications on. Nothing watches production today.
-- [ ] After the first busy hour, read Render's CPU and memory graphs and the logs. If
-      CPU has room and drafts still wait, raise the concurrencies and the pools together.
-      More workers do not pass the two limits that stay: 20 messages a minute per
-      channel, and the gap between Daraz calls.
-- [ ] Reset `development` to `main` and delete the landed local branches
-      ([branching.md](branching.md), "Release", step 5).
-- [ ] After a week, delete the old Render service and the Tokyo project.
-- [ ] Tick ticket 09 and sprint 2 ticket 01, and write the measured figures into
-      tickets 01, 09 and 11.
-
-### What most likely goes wrong
-
-- **Two processes on one listener session.** Never run the old and the new backend
-  against real data at once: Telegram may end the session.
-- **Restoring into a database the new service has already migrated.** The restore then
-  conflicts, which is why the new database is emptied before the cutover.
-- **A Blueprint sync.** With Auto Sync on and `render.yaml` unmerged, a push to `main`
-  puts the service back on the free plan.
+  what to do after changing each one.
+- **Something is wrong.** "Troubleshooting" in
+  [deployment-render.md](deployment-render.md) lists symptoms and their likely causes.

@@ -1,12 +1,15 @@
 # Deploying to Render and Supabase
 
-These are the steps for every environment. Two shorter pages say what to do differently
-for each:
+The reference for hosting the system: the steps for a free environment, every setting,
+later deploys and troubleshooting.
 
-- [deployment-testing.md](deployment-testing.md): a free environment for development and
-  testing, kept awake by a cron-job.org ping.
-- [deployment-production.md](deployment-production.md): the client's environment, on a
-  paid plan that never sleeps.
+- To deploy **production**, follow [deployment-production.md](deployment-production.md).
+  It is complete on its own and links here only for reference.
+- To deploy the **free test environment**, follow
+  [deployment-testing.md](deployment-testing.md). It is complete on its own too.
+
+`render.yaml` describes production: Singapore, a paid instance, one instance. A free
+service is created by hand: [deployment-testing.md](deployment-testing.md), step 3.
 
 This guide puts the system on free hosting, as [ADR-0002](adr/0002-render-free-tier-hosting.md)
 decides: the backend on a Render web service, the portal on a Render static site, and
@@ -39,11 +42,7 @@ only if they are younger than the catch-up window (30 minutes by default). To li
 reliably, put the web service on a paid plan
 ([ADR-0002](adr/0002-render-free-tier-hosting.md), Phase 2 note;
 [deployment-production.md](deployment-production.md)). A test environment can stay on the
-free plan with a keep-awake ping ([deployment-testing.md](deployment-testing.md)). The
-switch to a paid plan, and
-removing the sleep notes from this guide, is sprint 2 ticket 01
-(`.scratch/sprint-2/issues/01-always-on-hosting.md`); `render.yaml` still says
-`plan: free` until it is done.
+free plan with a keep-awake ping ([deployment-testing.md](deployment-testing.md)). `render.yaml` names the paid plan, so a free service is created by hand (step 3 there).
 
 ## Before you start
 
@@ -101,7 +100,7 @@ Render generates `TELEGRAM_WEBHOOK_SECRET` itself (step 3). Use a new
 ## 3. Deploy the backend (Render Blueprint)
 
 1. In Render: **New → Blueprint**, then pick the repo. Render reads `render.yaml` and
-   offers the `affiliate-backend` web service on the free plan.
+   offers the `affiliate-backend` web service.
 2. Enter the values that `render.yaml` leaves to the dashboard:
 
    | Variable | Value |
@@ -110,21 +109,16 @@ Render generates `TELEGRAM_WEBHOOK_SECRET` itself (step 3). Use a new
    | `TELEGRAM_BOT_TOKEN` | The bot's token |
    | `CREDENTIALS_MASTER_KEY` | From step 2 |
    | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | The system's Telegram application, from <https://my.telegram.org> → **API development tools**, created under your own account. Needed only for listening: left empty, everything else works and the portal's Listener card answers that the server can't connect Telegram accounts yet. |
+   | `TICK_SECRET` | From step 2. Without it every `/tick` is refused (401), so Daraz expiry is never detected. |
+   | `OWNER_TELEGRAM_ID` | Your Telegram ID. Without it access requests from the login page don't reach you in Telegram; only `access-requests` lists them. |
+   | `TELEGRAM_BOT_USERNAME` | The bot's username, without `@`. Without it nothing breaks: the login button uses the bot's ID, which comes from the token. |
 
    `TELEGRAM_WEBHOOK_SECRET` is generated. `PYTHON_VERSION`, `JOBS_LISTEN_NOTIFY` and
    `LOG_LEVEL` are set by the Blueprint.
 3. Apply. Render builds with `pip install .` and then starts with
    `alembic upgrade head && uvicorn …`, so the migrations run first.
-4. `render.yaml` doesn't list these yet, so add them under the service's
+4. Only if step 1.4 failed: add `JOBS_LISTEN_NOTIFY` = `false` under the service's
    **Environment** and save. Saving redeploys.
-
-   | Variable | Value | Without it |
-   |---|---|---|
-   | `TICK_SECRET` | From step 2 | Every `/tick` is refused (401), so Daraz expiry is never detected. |
-   | `OWNER_TELEGRAM_ID` | Your Telegram ID | Access requests from the login page don't reach you in Telegram. Only `access-requests` lists them. |
-   | `TELEGRAM_BOT_USERNAME` | The bot's username, without `@` | Nothing breaks: the login button uses the bot's ID, which comes from the token. |
-   | `JOBS_LISTEN_NOTIFY` | `false`, only if step 1.4 failed | |
-
 5. Check it: `curl <backend>/health` should print `"status":"ok"` and `"database":"ok"`.
    The first request after a sleep can take 30–60 s.
 
@@ -155,7 +149,7 @@ which leaves 1 of the pooler's 15 for the migrations and the CLI. If
 that sum is over `DATABASE_CONNECTION_LIMIT`, the service refuses to start and the log
 says which numbers to change. To run more jobs at once, raise the pooler's pool size in
 Supabase first, then `DATABASE_CONNECTION_LIMIT` and the pool sizes with it. Keep the
-three concurrencies together at or below `DATABASE_POOL_SIZE` + `DATABASE_MAX_OVERFLOW`:
+four concurrencies together at or below `DATABASE_POOL_SIZE` + `DATABASE_MAX_OVERFLOW`:
 a job holds a connection while it works. During a deploy the old and the new process
 overlap for a moment and together may ask for more than the pooler has; whichever waits
 longer than `DATABASE_POOL_TIMEOUT_SECONDS` fails and is retried.

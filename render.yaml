@@ -3,7 +3,17 @@ services:
   - type: web
     name: affiliate-backend
     runtime: python
-    plan: free
+    # Production: Singapore, next to the Supabase project, on the 1 CPU, 2 GB instance
+    # ($25 a month). A region cannot be changed once the service exists. For a free test
+    # service, see docs/deployment-testing.md, step 3: it is created by hand.
+    region: singapore
+    plan: standard
+    # Exactly one instance, and no autoscaling: the listener, Telegram's send limits and
+    # the Daraz pacing each live in one process (docs/deployment-production.md, "One
+    # instance only").
+    numInstances: 1
+    # A release is deployed by hand (docs/branching.md, "Release").
+    autoDeploy: false
     rootDir: backend
     buildCommand: pip install .
     # Migrations run before the server starts; the job worker and the listener run inside
@@ -30,6 +40,16 @@ services:
       - key: TELEGRAM_API_ID
         sync: false
       - key: TELEGRAM_API_HASH
+        sync: false
+      # Sent by cron-job.org to POST /tick (header X-Tick-Secret). Unset, every tick is
+      # refused.
+      - key: TICK_SECRET
+        sync: false
+      # The system owner's Telegram ID: the bot sends them the access requests.
+      - key: OWNER_TELEGRAM_ID
+        sync: false
+      # The bot's username without the @.
+      - key: TELEGRAM_BOT_USERNAME
         sync: false
       - key: JOBS_LISTEN_NOTIFY
         value: "true"
