@@ -74,7 +74,7 @@ services:
       retries: 20
 
   # Stands in for cron-job.org: POST /tick with the shared secret, every
-  # TICK_INTERVAL_SECONDS (6 hours on the real cron; 5 minutes here, to see it work).
+  # TICK_INTERVAL_SECONDS (1 hour on the real cron; 5 minutes here, to see it work).
   tick:
     image: curlimages/curl:8.11.1
     env_file:

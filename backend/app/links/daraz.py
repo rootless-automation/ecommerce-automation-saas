@@ -1,5 +1,6 @@
 """The Daraz (Bangladesh) merchant adapter."""
 
+import logging
 import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -13,8 +14,11 @@ from app.links.merchants import (
     Credentials,
     GenerationFailed,
     Product,
+    Refresh,
     SessionCheckFailed,
 )
+
+logger = logging.getLogger(__name__)
 
 _SITE_HOSTS = frozenset({"daraz.com.bd", "www.daraz.com.bd"})
 _SHORT_HOSTS = frozenset({"s.daraz.com.bd", "c.daraz.com.bd"})
@@ -96,7 +100,9 @@ class DarazAdapter:
         exported = cookies.parse_export(pasted, host=DASHBOARD_HOST, site=_SITE)
         return {"cookies": [c.to_json() for c in exported]}
 
-    async def generate(self, product: Product, credentials: Credentials) -> str:
+    async def generate(
+        self, product: Product, credentials: Credentials, *, refresh: Refresh | None = None
+    ) -> str:
         if self._http is None:
             raise RuntimeError("DarazAdapter needs an HTTP client to generate links")
         try:
@@ -112,6 +118,7 @@ class DarazAdapter:
             raise ConnectionExpired(EXPIRED)
         if not response.is_success:
             raise GenerationFailed(f"Daraz answered with an error ({response.status_code}).")
+        await _keep_cookies(response, refresh)
         try:
             answer = response.json()
         except ValueError:
@@ -125,7 +132,9 @@ class DarazAdapter:
             raise GenerationFailed("Daraz's answer had no affiliate link.")
         return link
 
-    async def check_session(self, credentials: Credentials) -> None:
+    async def check_session(
+        self, credentials: Credentials, *, refresh: Refresh | None = None
+    ) -> None:
         if self._http is None:
             raise RuntimeError("DarazAdapter needs an HTTP client to check sessions")
         try:
@@ -138,6 +147,7 @@ class DarazAdapter:
             raise ConnectionExpired(EXPIRED)
         if not response.is_success:
             raise SessionCheckFailed(f"Daraz answered with an error ({response.status_code})")
+        await _keep_cookies(response, refresh)
         try:
             answer = response.json()
         except ValueError:
@@ -154,6 +164,39 @@ def _dashboard_headers(credentials: Credentials) -> dict[str, str]:
         "Accept": "application/json",
         "Referer": f"https://{DASHBOARD_HOST}/",
     }
+
+
+async def _keep_cookies(response: httpx.Response, refresh: Refresh | None) -> None:
+    """Keep the cookies the dashboard set in this answer, as the operator's browser would:
+    a session whose stored cookies fall behind the dashboard's may be ended. Only for an
+    answer of the logged-in dashboard: one that asks to log in sets a logged-out
+    visitor's cookies, and an error page's are not the session's either."""
+    changes = cookies.parse_set_cookie(
+        response.headers.get_list("Set-Cookie"), host=DASHBOARD_HOST, site=_SITE
+    )
+    if not changes:
+        return
+    # Names and attributes (domain, lifetime…) only: the values are the operator's session.
+    logger.info(
+        "Daraz set cookies: %s",
+        ", ".join(
+            f"{set_.cookie.name} ({' '.join(set_.attributes) or 'no attributes'})"
+            for set_ in changes
+        ),
+    )
+    if refresh is None:
+        return
+
+    def with_these_set(credentials: Credentials) -> Credentials:
+        stored = [cookies.Cookie.from_json(c) for c in credentials["cookies"]]
+        kept = cookies.updated(stored, changes)
+        return {**credentials, "cookies": [c.to_json() for c in kept]}
+
+    try:
+        await refresh(with_these_set)
+    except Exception:
+        # The call to Daraz itself went well: its answer still counts.
+        logger.exception("cookies Daraz set could not be kept")
 
 
 def _asks_to_log_in(response: httpx.Response) -> bool:

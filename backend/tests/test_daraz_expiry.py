@@ -1,5 +1,5 @@
 """Detecting and alerting on Daraz expiry (ticket 10): `/tick` checks each active Daraz
-connection every 6 hours, and an expiry, found by that check or by a conversion, brings
+connection every hour, and an expiry, found by that check or by a conversion, brings
 one alert in the operator chat until fresh cookies are pasted."""
 
 from typing import Any
@@ -104,7 +104,7 @@ async def test_a_working_connection_is_checked_and_stays_active_without_an_alert
     assert alerts(fake_telegram) == []
 
 
-async def test_a_connection_is_checked_only_once_6_hours_have_passed(
+async def test_a_connection_just_saved_is_not_checked_at_the_next_tick(
     client: httpx.AsyncClient, run_jobs: RunJobs, log_in: LogIn, fake_daraz: FakeDaraz
 ) -> None:
     await connect(await log_in(OPERATOR_TELEGRAM_ID), fake_daraz, SESSION)

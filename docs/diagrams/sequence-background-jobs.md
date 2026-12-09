@@ -89,4 +89,4 @@ sequenceDiagram
 - Retry policy shared by the jobs: transient Telegram errors (network, 5xx, and 429 after Telegram's `retry_after`) retry with exponential backoff, at most 3 times; permanent errors fail at once. `publish` retries every error, because it never sends twice.
 - Most jobs are deferred with a queueing lock (per draft, connection or operator), so a redelivered webhook or a second tick does not queue a duplicate.
 - The alert is sent and then recorded, under a row lock: two alert jobs for one expiry send once, and a crash between the two steps sends it again.
-- The deployment guide schedules the tick every 6 hours; the interval itself is not in the code.
+- The deployment guides schedule the tick every hour on the free setup and every minute in production; the interval itself is not in the code.

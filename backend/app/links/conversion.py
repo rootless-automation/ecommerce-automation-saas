@@ -23,6 +23,7 @@ from app.jobs import Jobs
 from app.links.merchants import (
     ConnectionExpired,
     Credentials,
+    CredentialsChange,
     GenerationFailed,
     MerchantAdapter,
     Product,
@@ -254,7 +255,7 @@ class _MerchantRun:
         self.converter = converter
         self.user_id = user_id
         self.adapter = adapter
-        # The operator's credentials, opened at the first link the cache cannot answer.
+        # The operator's credentials, opened for each link the cache cannot answer.
         self._credentials: tuple[Credentials, datetime] | None = None
         # Why no further link can be made (not connected, expired…), once that is known.
         self._stopped: str | None = None
@@ -312,31 +313,43 @@ class _MerchantRun:
                 return
             await turn.wait_for_gap()
             self.waited_seconds += time.monotonic() - waiting_since
+            # The credentials as they are now that the turn is ours: a call before this
+            # one (another draft's, or a session check) may have refreshed them, or found
+            # the connection expired.
+            await self._open_credentials()
             asked_at = datetime.now(UTC)
-            try:
-                url = await self.adapter.generate(link.product, credentials)
-            except (ConnectionExpired, GenerationFailed) as refused:
-                failure: Exception | None = refused
-            except Exception as unexpected:
-                logger.exception("unexpected error while converting a link")
-                failure = unexpected
-            else:
-                failure = None
-                # Recorded before the turn is given up, so the next in line finds it.
-                # Only the call itself is guarded above: an error here is the
-                # database's, and the job's to retry.
-                await self.converter.record(
-                    link, LinkStatus.CONVERTED, affiliate_url=url, cache_for=self.user_id
-                )
-                self.generated += 1
-                turn.link_made()
-                self._own_links[link.product.key] = url
-                if self._cache_as_of == turn.made - 1:
-                    # Only this run's own link is new in the cache since it looked.
-                    self._cache_as_of = turn.made
-            finally:
-                # The gap to the next call counts from when this one ended.
-                turn.call_ended()
+            failure: Exception | None = None
+            if self._credentials is not None:
+                credentials, connected_at = self._credentials
+                try:
+                    url = await self.adapter.generate(
+                        link.product, credentials, refresh=self._refresh_credentials
+                    )
+                except (ConnectionExpired, GenerationFailed) as refused:
+                    failure = refused
+                except Exception as unexpected:
+                    logger.exception("unexpected error while converting a link")
+                    failure = unexpected
+                else:
+                    failure = None
+                    # Recorded before the turn is given up, so the next in line finds it.
+                    # Only the call itself is guarded above: an error here is the
+                    # database's, and the job's to retry.
+                    await self.converter.record(
+                        link, LinkStatus.CONVERTED, affiliate_url=url, cache_for=self.user_id
+                    )
+                    self.generated += 1
+                    turn.link_made()
+                    self._own_links[link.product.key] = url
+                    if self._cache_as_of == turn.made - 1:
+                        # Only this run's own link is new in the cache since it looked.
+                        self._cache_as_of = turn.made
+                finally:
+                    # The gap to the next call counts from when this one ended.
+                    turn.call_ended()
+        if self._credentials is None:
+            await self.converter.fail(link, self._stopped or UNEXPECTED_ERROR)
+            return
         if isinstance(failure, ConnectionExpired):
             # The rest of this merchant's links fail fast: they would be refused too.
             self._stopped = CONNECTION_EXPIRED
@@ -371,7 +384,21 @@ class _MerchantRun:
                     asked_at=asked_at,
                 )
 
+    async def _refresh_credentials(self, change: CredentialsChange) -> None:
+        """Keep what the merchant's answer changed in the credentials (the run opens them
+        again for its next link)."""
+        if self._credentials is None:
+            return
+        _, connected_at = self._credentials
+        async with self.converter.sessionmaker() as db:
+            await connections.refresh(
+                db, self.converter.vault, self.user_id, self.adapter.id, connected_at, change
+            )
+
     async def _open_credentials(self) -> None:
+        """Open the operator's credentials as they are stored now; without them
+        (`_credentials` is None), `_stopped` says why."""
+        self._credentials = None
         try:
             async with self.converter.sessionmaker() as db:
                 # Known to be expired: Daraz is not asked again until new credentials.

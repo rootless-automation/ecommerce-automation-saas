@@ -100,19 +100,24 @@ async def check_connection_job(context: procrastinate.JobContext, connection_id:
             return
         with log_context(operator_id=user_id, merchant=merchant):
             try:
-                credentials, connected_at = await connections.credentials(
-                    db, vault, user_id, merchant
-                )
-            except connections.NotConnected:
-                return
-            except (VaultLocked, VaultError):
-                logger.exception("merchant connection could not be opened for its check")
-                return
-            # No transaction stays open during the call to the merchant.
-            await db.commit()
-            try:
                 async with pacer.turn(user_id, merchant):
-                    await adapter.check_session(credentials)
+                    # Opened within the turn: a call before this one may have refreshed
+                    # them, or found the connection expired.
+                    try:
+                        credentials, connected_at = await connections.credentials(
+                            db, vault, user_id, merchant, refuse_expired=True
+                        )
+                    except (connections.NotConnected, connections.KnownExpired):
+                        return
+                    except (VaultLocked, VaultError):
+                        logger.exception("merchant connection could not be opened for its check")
+                        return
+                    # No transaction stays open during the call to the merchant.
+                    await db.commit()
+                    await adapter.check_session(
+                        credentials,
+                        refresh=connections.refresher(db, vault, user_id, merchant, connected_at),
+                    )
             except ConnectionExpired as expired:
                 logger.info("session check found the connection expired")
                 await connections.record_expired(
