@@ -26,6 +26,7 @@ When one person does both, follow Part A and then Part B.
 | Choose an **approval mode** per listened channel and for your own forwards: review each draft, or auto-publish clean ones | Works |
 | Cap auto-publishing with an hourly **auto-publish limit**, and catch up on posts missed during a restart | Works |
 | Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
+| Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
 | Skip every post with a **Freebie link** (Daraz's "help me get this for free" share page): no draft is made of it | Works in tests |
 
 A draft's post in your master channel shows it exactly as it will be published, with your
@@ -418,8 +419,9 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 - Posts you forward by hand are never held as duplicates. A listened post with the same
   products as your forward is.
 - The products must match exactly. One product posted alone is not a duplicate of a
-  list that included it. Posts with no product link (a store or campaign page only) are
-  never duplicates.
+  list that included it. Pages don't count: posts with no product link (a store or
+  campaign page only) are never duplicates, and a product posted with a campaign page
+  is a duplicate of the same product posted alone.
 - An earlier post that failed to publish everywhere doesn't count: the next copy runs
   as normal.
 - Every copy starts the window again. A product that a channel reposts more often than

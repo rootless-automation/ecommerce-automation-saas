@@ -1,7 +1,8 @@
-"""Duplicates (ADR-0008): a post picked up from a listened channel whose set of product
-keys equals that of another post of the operator's that arrived within the duplicate
-window. It still becomes a draft in the master channel, but not a clean one: it waits for
-the operator, with a note naming the earlier post and what happened to it.
+"""Duplicates (ADR-0008): a post picked up from a listened channel whose set of products
+(their product keys; pages, from Page links, don't count) equals that of another post of
+the operator's that arrived within the duplicate window. It still becomes a draft in the
+master channel, but not a clean one: it waits for the operator, with a note naming the
+earlier post and what happened to it.
 
 Drafts are deleted once finished, so each post's products are remembered in a row of
 their own (`RememberedPost`), which follows its draft to the outcome. Posts forwarded by
@@ -19,6 +20,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import publishing_settings
+from app.links.merchants import is_page_key
 from app.links.pipeline import LinkResult
 from app.models import Draft, ListenedChannel, RememberedPost, User
 
@@ -54,10 +56,17 @@ _SOURCE_LIMIT = 120
 
 
 def fingerprint(links: Iterable[LinkResult]) -> str | None:
-    """One value for the post's set of product keys, whatever their order and however
-    often each is linked. None for a post with no product keys: it is neither checked nor
-    remembered. Links without a product key (unresolved, other, removed) add nothing."""
-    keys = sorted({link.product_key for link in links if link.product_key})
+    """One value for the post's set of products, whatever their order and however often
+    each is linked. None for a post with no products: it is neither checked nor
+    remembered. Links without a product key (unresolved, other, removed) add nothing, nor
+    do Page links: channels post the same campaign page with different deals."""
+    keys = sorted(
+        {
+            link.product_key
+            for link in links
+            if link.product_key and not is_page_key(link.product_key)
+        }
+    )
     if not keys:
         return None
     return hashlib.sha256("\n".join(keys).encode()).hexdigest()

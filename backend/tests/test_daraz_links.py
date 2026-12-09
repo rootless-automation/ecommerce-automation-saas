@@ -196,3 +196,130 @@ def test_a_freebie_link_is_recognised(url: str) -> None:
 @pytest.mark.parametrize("url", NOT_FREEBIE_LINKS)
 def test_other_daraz_links_are_not_freebie_links(url: str) -> None:
     assert DarazAdapter().is_freebie_link(url) is False
+
+
+_DISPLAY = "hybrid=1&data_prefetch=true&prefetch_replace=1&at_iframe=1"
+
+# (url, product key, clean URL): Page links as operators met them (2026-12-09), which the
+# Link Convertor converts (`.scratch/freebie-links/` ticket 02).
+PAGE_LINKS: list[tuple[str, str, str]] = [
+    (
+        # A campaign page.
+        f"{_ROUTER}?pha=true&{_DISPLAY}&wx_navbar_transparent=true"
+        "&wh_pid=%2Flazada%2Fmegascenario%2Fbd%2F12-12-sale-2026%2F12-12-sale"
+        "&spm=a2a0e.tm80335411.campaignbanner.1",
+        "daraz:page:/lazada/megascenario/bd/12-12-sale-2026/12-12-sale",
+        f"{_ROUTER}?pha=true&{_DISPLAY}&wx_navbar_transparent=true"
+        "&wh_pid=%2Flazada%2Fmegascenario%2Fbd%2F12-12-sale-2026%2F12-12-sale",
+    ),
+    (
+        # The freebie chooser: a page like any other.
+        f"{_ROUTER}?{_DISPLAY}&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-choose"
+        "&hide_h5_title=true&lzd_navbar_hidden=true&disable_pull_refresh=true"
+        "&spm=a2a0e.tm80335411.icons.d5_LazAuto",
+        "daraz:page:/lazada/channel/bd/slash/slash-choose",
+        f"{_ROUTER}?{_DISPLAY}&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-choose"
+        "&hide_h5_title=true&lzd_navbar_hidden=true&disable_pull_refresh=true",
+    ),
+    (
+        # Shared by another affiliate: none of their tracking is left.
+        f"{_ROUTER}?{_DISPLAY}&wh_pid=%2Flazada%2Fchannel%2Fbd%2Felectronics-2024%2FelectroSpace"
+        "&exlaz=e_TIEF94%252Fg451&dsource=share"
+        "&laz_share_info=7066658284_1_9300_700009863871_7066660284_copy-shareoffer"
+        "&laz_token=b1656484b345dda1bf3fad725380cbf5&sub_aff_id=social_share&sub_id2=7066658284"
+        "&utm_source=telegram&laz_trackid=2:mm_1&mkttid=clk&scm=1.2&clickTrackInfo=abc",
+        "daraz:page:/lazada/channel/bd/electronics-2024/electroSpace",
+        f"{_ROUTER}?{_DISPLAY}&wh_pid=%2Flazada%2Fchannel%2Fbd%2Felectronics-2024%2FelectroSpace",
+    ),
+    (
+        # Only the page; plain http, upper-case host, a fragment.
+        "http://PAGES.DARAZ.COM.BD/wow/gcp/route/daraz/bd/upr/router"
+        "?wh_pid=/lazada/channel/bd/electronics-2024/electroSpace#top",
+        "daraz:page:/lazada/channel/bd/electronics-2024/electroSpace",
+        f"{_ROUTER}?wh_pid=/lazada/channel/bd/electronics-2024/electroSpace",
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "product_key", "clean_url"), PAGE_LINKS)
+def test_a_page_link_names_its_page_and_is_cleaned_of_tracking(
+    url: str, product_key: str, clean_url: str
+) -> None:
+    daraz = DarazAdapter()
+
+    assert daraz.matches(url) is True
+    assert daraz.is_short_link(url) is False
+    product = daraz.extract(url)
+    assert product is not None
+    assert (product.key, product.clean_url) == (product_key, clean_url)
+
+
+def test_a_page_name_too_long_for_a_product_key_is_shortened_to_a_digest() -> None:
+    daraz = DarazAdapter()
+    long_page = "/lazada/channel/bd/" + "x" * 120
+
+    first = daraz.extract(f"{_ROUTER}?wh_pid={long_page}&spm=a")
+    again = daraz.extract(f"{_ROUTER}?hybrid=1&wh_pid={long_page}")
+    other = daraz.extract(f"{_ROUTER}?wh_pid={long_page}y")
+
+    assert first is not None and again is not None and other is not None
+    assert first.key.startswith("daraz:page:") and len(first.key) <= 100
+    assert first.key == again.key != other.key
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Daraz pages on that host that name no page to convert.
+        "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?hybrid=1",
+        "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid=",
+        "https://pages.daraz.com.bd/",
+        # A Freebie link is not a Page link: its post is skipped, nothing is converted.
+        FREEBIE_LINKS[0],
+        # No page name that could be one: blank, with control characters, or two of them.
+        "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid=+",
+        "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid=%2Fsale%00",
+        "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid=%2Fsale%0AOther",
+        "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid=/sale;spm=1",
+        "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid=/sale&wh_pid=/other",
+    ],
+)
+def test_other_pages_on_the_pages_host_are_daraz_links_with_nothing_to_convert(url: str) -> None:
+    daraz = DarazAdapter()
+
+    assert daraz.matches(url) is True
+    assert daraz.extract(url) is None
+
+
+def test_tracking_written_another_way_is_still_removed_from_a_page_link() -> None:
+    page = DarazAdapter().extract(f"{_ROUTER}?hybrid=1&wh_pid=/sale&utm%5Fsource=x&%73pm=y&SPM=z")
+
+    assert page is not None
+    assert page.clean_url == f"{_ROUTER}?hybrid=1&wh_pid=/sale"
+
+
+def test_the_same_page_name_is_one_page_however_it_ends() -> None:
+    daraz = DarazAdapter()
+
+    plain = daraz.extract(f"{_ROUTER}?wh_pid=/lazada/channel/bd/sale")
+    slashed = daraz.extract(f"{_ROUTER}?wh_pid=%2Flazada%2Fchannel%2Fbd%2Fsale%2F")
+
+    assert plain is not None and slashed is not None
+    assert plain.key == slashed.key == "daraz:page:/lazada/channel/bd/sale"
+
+
+def test_a_page_name_under_another_path_is_another_page() -> None:
+    daraz = DarazAdapter()
+
+    routed = daraz.extract(f"{_ROUTER}?wh_pid=/lazada/channel/bd/sale")
+    elsewhere = daraz.extract(
+        "https://pages.daraz.com.bd/wow/i/bd/other?wh_pid=/lazada/channel/bd/sale"
+    )
+
+    # Its own affiliate link: never the one cached for the page behind the usual path.
+    assert routed is not None and elsewhere is not None
+    assert elsewhere.key.startswith("daraz:page:") and elsewhere.key != routed.key
+    assert (
+        elsewhere.clean_url
+        == "https://pages.daraz.com.bd/wow/i/bd/other?wh_pid=/lazada/channel/bd/sale"
+    )

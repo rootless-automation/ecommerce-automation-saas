@@ -179,14 +179,13 @@ async def test_a_short_link_that_cannot_be_expanded_is_not_taken_for_a_freebie_l
 @pytest.mark.parametrize(
     "page",
     [
-        # The freebie chooser, a campaign page, and a page another affiliate shared.
+        # The freebie chooser, a campaign page, and a feature page.
         "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?hybrid=1"
         "&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-choose&hide_h5_title=true",
         "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?pha=true"
         "&wh_pid=%2Flazada%2Fmegascenario%2Fbd%2F12-12-sale-2026%2F12-12-sale",
         "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?hybrid=1"
-        "&wh_pid=%2Flazada%2Fchannel%2Fbd%2Felectronics-2024%2FelectroSpace&dsource=share"
-        "&laz_share_info=7066658284_1_9300_700009863871_7066660284_copy-shareoffer",
+        "&wh_pid=%2Flazada%2Fchannel%2Fbd%2Felectronics-2024%2FelectroSpace&at_iframe=1",
     ],
 )
 async def test_a_post_with_another_daraz_page_is_not_skipped(
@@ -195,8 +194,9 @@ async def test_a_post_with_another_daraz_page_is_not_skipped(
     await send_update(hand_forward("12.12 is here", page))
     await run_jobs()
 
+    # A Page link (tests/test_page_links.py): a draft, with the link to convert.
     [summary] = fake_telegram.review_summaries()
-    assert "Other links: 1" in summary.payload["text"]
+    assert summary.payload["text"].startswith("Daraz ×1")
     [preview] = [p for p in fake_telegram.posts("sendMessage") if p["chat_id"] == MASTER]
     assert page in preview["text"]
     assert sent_to(fake_telegram, operator) == []
