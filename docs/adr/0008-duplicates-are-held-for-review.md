@@ -16,6 +16,7 @@ Source channels copy each other, and some repeat their own posts, so with severa
 - **The first post whose links finish processing is the original**; of two arriving together, exactly one is.
 - **Each copy starts the window again**, and the note names the most recent earlier post that counts. The window runs from a post's arrival, not from its publishing.
 - **No product keys, no check.** A post whose merchant links name no product is neither checked nor remembered. A post with some unresolved links is compared on the keys it has.
+- **Pages are not products** (added 2026-12-09, with **Page links**, `.scratch/freebie-links/` ticket 03). A Page link has a product key so that its affiliate link can be cached, but it does not count here: channels post the same campaign page with different deals. A post with only Page links is neither checked nor remembered, and a product posted with a Page link is compared on the product alone.
 - **The window is an operator setting** in Publishing settings, and can be switched off.
 
 ## Considered Options

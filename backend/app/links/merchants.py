@@ -7,15 +7,25 @@ from typing import Any, Protocol
 
 import httpx
 
+# The second part of the product key of a page (a Page link, CONTEXT.md), after the
+# merchant: "daraz:page:<the page's name>".
+PAGE_KEY_PART = "page"
+
 
 @dataclass(frozen=True)
 class Product:
-    """A merchant product a link points to."""
+    """What a merchant link points to and can be converted for: a product, or a page
+    of the merchant's (a Page link)."""
 
-    # The product key, e.g. "daraz:123456:789".
+    # The product key, e.g. "daraz:123456:789", or "daraz:page:<name>" for a page.
     key: str
-    # The product's URL with every tracking and affiliate parameter removed.
+    # Its URL with every tracking and affiliate parameter removed.
     clean_url: str
+
+
+def is_page_key(product_key: str) -> bool:
+    """The product key of a page, not of a product."""
+    return product_key.split(":")[1:2] == [PAGE_KEY_PART]
 
 
 @dataclass(frozen=True)
@@ -89,8 +99,15 @@ class MerchantAdapter(Protocol):
         """A link of this merchant that only names its product once expanded."""
         ...
 
+    def is_freebie_link(self, url: str) -> bool:
+        """A Freebie link (CONTEXT.md): a page of this merchant's that asks readers to
+        help one person get a freebie. A post with one is skipped whole. It need not be
+        a link `matches` accepts."""
+        ...
+
     def extract(self, url: str) -> Product | None:
-        """The product the link points to; None for this merchant's other pages."""
+        """The product, or the page (a Page link), the link points to; None for this
+        merchant's other pages, and for a Freebie link."""
         ...
 
     def credentials_from(self, pasted: str) -> Credentials:

@@ -82,10 +82,16 @@ async def flush_album_job(context: procrastinate.JobContext, draft_id: str) -> N
                 (int(p["message_id"]), ForwardedContent.from_json(p["content"]))
                 for p in draft.album_parts
             ]
+            by_hand = draft.listened_channel_id is None
             draft.forwarded_content = ForwardedContent.album(parts).to_json()
             draft.album_parts = []
             draft.status = DraftStatus.CONVERTING
             await db.commit()
             with log_context(parts=len(parts)):
                 logger.info("album assembled")
-        await jobs.defer_send_preview(uuid.UUID(draft_id))
+        await jobs.defer_send_preview(
+            uuid.UUID(draft_id),
+            # A listened album's parts are in the listener's chat with the bot, not the
+            # operator's.
+            forwarded_message_id=min(message_id for message_id, _ in parts) if by_hand else None,
+        )

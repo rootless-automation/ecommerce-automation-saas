@@ -213,13 +213,17 @@ class Jobs:
         assert len(workers) == JOB_QUEUE_COUNT
         return workers
 
-    async def defer_send_preview(self, draft_id: uuid.UUID) -> None:
+    async def defer_send_preview(
+        self, draft_id: uuid.UUID, *, forwarded_message_id: int | None = None
+    ) -> None:
+        """`forwarded_message_id`: the forward the draft was made of (an album's first
+        part), when it arrived in the operator chat, for a reply about it there."""
         # The queueing lock keeps a redelivered webhook from queueing a second job
         # while the first one is still waiting.
         with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
             await self._app.configure_task(
                 "send_preview", queueing_lock=f"send_preview:{draft_id}", **_draft_lock(draft_id)
-            ).defer_async(draft_id=str(draft_id))
+            ).defer_async(draft_id=str(draft_id), forwarded_message_id=forwarded_message_id)
 
     async def defer_send_preview_after_wait(
         self, draft_id: uuid.UUID, wait_seconds: float, *, turn_waits: int

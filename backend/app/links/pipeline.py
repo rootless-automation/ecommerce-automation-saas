@@ -30,6 +30,8 @@ class LinkStatus(StrEnum):
     OTHER = "other"
     # A link or mention pointing back to the source channel: taken out of the post.
     REMOVED = "removed"
+    # A Freebie link (CONTEXT.md): its post is skipped whole, so it is never stored.
+    FREEBIE = "freebie"
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,19 @@ class ProcessedPost:
     content: ForwardedContent
     links: list[LinkResult]
 
+    @property
+    def freebie_link(self) -> str | None:
+        """The post's first Freebie link (where a short link led): with one, the post is
+        skipped."""
+        return next(
+            (
+                link.resolved_url or link.original_url
+                for link in self.links
+                if link.status == LinkStatus.FREEBIE
+            ),
+            None,
+        )
+
 
 def _absolute(url: str) -> str:
     """Telegram marks "daraz.com.bd/…" as a URL too; give it a scheme to parse it."""
@@ -177,6 +192,8 @@ class _Router:
                 url, adapter = resolved, self._adapter(resolved)
         if self.source is not None and telegram.points_to(url, self.source):
             return replace(link, status=LinkStatus.REMOVED)
+        if (freebie := self._freebie_adapter(url)) is not None:
+            return replace(link, status=LinkStatus.FREEBIE, merchant=freebie.id)
         if adapter is None:
             return link
         product = adapter.extract(url)
@@ -198,10 +215,13 @@ class _Router:
     def _adapter(self, url: str) -> MerchantAdapter | None:
         return next((a for a in self.adapters if a.matches(url)), None)
 
+    def _freebie_adapter(self, url: str) -> MerchantAdapter | None:
+        return next((a for a in self.adapters if a.is_freebie_link(url)), None)
+
     def _understood(self, url: str) -> bool:
         """The URL says what it is without being fetched: a merchant's page (not a short
-        link), or a Telegram link."""
-        if telegram.is_telegram_link(url):
+        link), a Freebie link, or a Telegram link."""
+        if telegram.is_telegram_link(url) or self._freebie_adapter(url) is not None:
             return True
         adapter = self._adapter(url)
         return adapter is not None and not adapter.is_short_link(url)
