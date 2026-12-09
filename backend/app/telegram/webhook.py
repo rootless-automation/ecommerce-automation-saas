@@ -122,7 +122,13 @@ async def telegram_webhook(
             draft_id, status = recorded
             with log_context(draft_id=draft_id):
                 if status == drafts.DraftStatus.CONVERTING:
-                    await jobs.defer_send_preview(draft_id)
+                    await jobs.defer_send_preview(
+                        draft_id,
+                        # Only a forward in the operator chat can be replied to there.
+                        forwarded_message_id=int(incoming.message["message_id"])
+                        if incoming.chat_id == operator_chat_id
+                        else None,
+                    )
                 logger.info("forward recorded")
     return {"ok": True}
 

@@ -8,6 +8,7 @@ their worker and come back for a booked turn, as they do in a real burst. The wo
 as in production, each queue with its own."""
 
 import asyncio
+import json
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from tests.conftest import OPERATOR_TELEGRAM_ID, LogIn, Portal, Webhook, master_
 from tests.fake_daraz import FakeDaraz
 from tests.fake_mtproto import FakeMtproto, FakePost
 from tests.fake_telegram import FakeTelegram
+from tests.fake_web import FakeWeb
 from tests.review_helpers import press
 from tests.test_auto_publish import DESTINATIONS, with_destinations
 from tests.test_daraz_expiry import SESSION, connect
@@ -250,3 +252,167 @@ async def test_a_campaign_burst_gets_through_whole_and_within_telegrams_limits(
     )
     assert converted_per_minute >= CONVERSION_FLOOR
     assert published_per_minute >= PUBLISHING_FLOOR
+
+
+# The mixed burst (`.scratch/freebie-links/` tickets 01 and 03): of every ten posts, one
+# has a Freebie link in sight, one has it behind a short link, and one has only a Page link.
+_ROUTER = "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router"
+FREEBIE = (
+    f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-share"
+    "&taskId=54632759&ownerId=700555110010&dsource=share&sub_aff_id=social_share"
+)
+PAGES = 3
+FREEBIE_IN_SIGHT, FREEBIE_BEHIND_A_SHORT_LINK, PAGE_ONLY = 3, 6, 8
+
+
+def freebie_short_link(n: int) -> str:
+    return f"https://s.daraz.com.bd/s.fb{n}"
+
+
+def page(n: int, *, tracking: bool = True) -> str:
+    """One of three campaign pages, as the nth post shares it: each with its own
+    tracking, which is not part of the page."""
+    clean = f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fmegascenario%2Fbd%2Fsale-{n % PAGES}"
+    return f"{clean}&spm=a2a0e.{n}&laz_token=t{n}&dsource=share" if tracking else clean
+
+
+def _text_post(n: int, text: str, *urls: str) -> tuple[FakePost, ...]:
+    full = " ".join([text, *urls])
+    links = [{"type": "url", "offset": full.index(url), "length": len(url)} for url in urls]
+    return (FakePost(100 + 2 * (n // SOURCES), text=full, entities=links),)
+
+
+def mixed_post(n: int) -> tuple[FakePost, ...]:
+    """The nth post of the mixed burst. Posts with a Freebie link also carry a product,
+    one that no other post has: it must not be published, converted or remembered."""
+    kind = n % 10
+    if kind == FREEBIE_IN_SIGHT:
+        return _text_post(n, f"Deal {n}, and help me win:", product(n % PRODUCTS), FREEBIE)
+    if kind == FREEBIE_BEHIND_A_SHORT_LINK:
+        return _text_post(
+            n, f"Deal {n}, and help me win:", product(n % PRODUCTS), freebie_short_link(n)
+        )
+    if kind == PAGE_ONLY:
+        return _text_post(n, f"Sale {n}:", page(n))
+    return burst_post(n)
+
+
+async def test_a_burst_with_freebie_and_page_links_skips_the_first_and_converts_the_second(
+    app: FastAPI,
+    log_in: LogIn,
+    send_update: Webhook,
+    fake_mtproto: FakeMtproto,
+    fake_telegram: FakeTelegram,
+    fake_daraz: FakeDaraz,
+    fake_web: FakeWeb,
+) -> None:
+    await listening_to_every_source(log_in, fake_mtproto, fake_telegram, fake_daraz)
+    kinds = Counter(n % 10 for n in range(POSTS))
+    in_sight, behind, page_posts = (
+        kinds[FREEBIE_IN_SIGHT],
+        kinds[FREEBIE_BEHIND_A_SHORT_LINK],
+        kinds[PAGE_ONLY],
+    )
+    product_posts = [
+        n
+        for n in range(POSTS)
+        if n % 10 not in (FREEBIE_IN_SIGHT, FREEBIE_BEHIND_A_SHORT_LINK, PAGE_ONLY)
+    ]
+    products = {n % PRODUCTS for n in product_posts}
+    # No product of a skipped post is also in a post that goes through.
+    skipped_products = {
+        n % PRODUCTS
+        for n in range(POSTS)
+        if n % 10 in (FREEBIE_IN_SIGHT, FREEBIE_BEHIND_A_SHORT_LINK)
+    }
+    assert not products & skipped_products
+    for n in range(POSTS):
+        fake_web.redirect(freebie_short_link(n), FREEBIE)
+    fake_telegram.enforce_channel_limit(max_messages=20, per_seconds=0.8 * MINUTE)
+    app.state.jobs.start_worker()
+    heard = False
+
+    async def hear_the_burst() -> None:
+        nonlocal heard
+        for round_ in range(POSTS_PER_SOURCE):
+            await asyncio.gather(
+                *(
+                    fake_mtproto.post(source(n % SOURCES), *mixed_post(n))
+                    for n in range(round_ * SOURCES, (round_ + 1) * SOURCES)
+                )
+            )
+        heard = True
+
+    async def telegram_delivers_the_forwards() -> None:
+        while not heard or fake_mtproto.undelivered():
+            for forward in fake_mtproto.undelivered():
+                for update in fake_mtproto.bot_updates(forward):
+                    assert (await send_update(update)).status_code == 200
+            await asyncio.sleep(0.01)
+
+    started = time.monotonic()
+    await asyncio.gather(hear_the_burst(), telegram_delivers_the_forwards())
+    deadline = started + DEADLINE_SECONDS
+    while time.monotonic() < deadline:
+        if await unfinished(app) == (0, 0):
+            break
+        await asyncio.sleep(0.1)
+    elapsed = time.monotonic() - started
+
+    # A Freebie link in sight keeps its post from the bot; one behind a short link is
+    # only found there.
+    assert len(fake_mtproto.forwards) == POSTS - in_sight
+    assert await unfinished(app) == (0, 0)
+    async with app.state.sessionmaker() as db:
+        drafts_left = (
+            await db.execute(text("SELECT status, count(*) FROM drafts GROUP BY status"))
+        ).all()
+        failed_jobs = await db.scalar(
+            text("SELECT count(*) FROM procrastinate_jobs WHERE status = 'failed'")
+        )
+    # Left: the Duplicates among the product posts, waiting for the operator. The posts
+    # skipped for a Freebie link left no draft.
+    duplicates = len(product_posts) - len(products)
+    assert [tuple(row) for row in drafts_left] == [("ready", duplicates)]
+    assert failed_jobs == 0
+    assert len(fake_telegram.review_summaries()) == duplicates
+    # Published: the first post of each product, and every post with a Page link (the
+    # same page from several channels is not a Duplicate).
+    to_destinations = [
+        r
+        for r in fake_telegram.requests
+        if r.delivered and r.method.startswith("send") and r.payload.get("chat_id") in DESTINATIONS
+    ]
+    per_destination = Counter(r.payload["chat_id"] for r in to_destinations)
+    assert per_destination == dict.fromkeys(DESTINATIONS, len(products) + page_posts)
+    sent = Counter((r.payload["chat_id"], _caption(r.payload)) for r in to_destinations)
+    assert max(sent.values()) == 1
+    # Nothing of a post with a Freebie link went anywhere: not the link, not its short
+    # link, not its text, and no word to the operator about a listened post.
+    everything_sent = json.dumps([r.payload for r in fake_telegram.requests])
+    assert "slash-share" not in everything_sent
+    assert "s.fb" not in everything_sent
+    assert "help me win" not in everything_sent
+    assert not [
+        r for r in fake_telegram.requests if r.payload.get("chat_id") == OPERATOR_TELEGRAM_ID
+    ]
+    # Page links went out as the operator's affiliate links, without the tracking they
+    # came with.
+    page_captions = [c for (_, c) in sent if c.startswith("Sale ")]
+    assert len(page_captions) == len(DESTINATIONS) * page_posts
+    assert all("pages.daraz.com.bd" not in c and "s.daraz.com.bd/s." in c for c in page_captions)
+    # Daraz was asked once for each product that went through and once for each page,
+    # and never for a product of a skipped post.
+    assert sorted(call.product_url for call in fake_daraz.calls) == sorted(
+        [product(n) for n in products] + [page(n, tracking=False) for n in range(PAGES)]
+    )
+    # Only the short links were fetched: a Freebie link is known without opening it.
+    assert sorted(fake_web.requested) == sorted(
+        freebie_short_link(n) for n in range(POSTS) if n % 10 == FREEBIE_BEHIND_A_SHORT_LINK
+    )
+    assert fake_telegram.rate_limited == []
+    print(
+        f"\nmixed burst: {POSTS} posts in {elapsed:.1f} s; {in_sight} not forwarded and "
+        f"{behind} skipped for a Freebie link, {page_posts} Page link posts and "
+        f"{len(products)} products published, {duplicates} Duplicates held"
+    )

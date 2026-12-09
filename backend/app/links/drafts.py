@@ -27,26 +27,31 @@ async def process_links(
     *,
     adapters: Sequence[MerchantAdapter],
     expander: LinkExpander,
-) -> None:
+) -> str | None:
     """Process the links of a draft waiting for its preview, unless that is done already.
     Its products are then known: they are remembered, and a listened post with the same
     ones as a post from within their duplicate window is marked a Duplicate (app.duplicates).
-    Expanding links takes network calls, so no row lock is held meanwhile."""
+    Expanding links takes network calls, so no row lock is held meanwhile.
+
+    For a post with a Freebie link, nothing is stored or remembered: the link is
+    returned (as expanded), and the caller skips the post."""
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id)
         if draft is None or draft.status != DraftStatus.CONVERTING:
-            return
+            return None
         if draft.processed_content is not None:
-            return
+            return None
         forwarded = ForwardedContent.from_json(draft.forwarded_content)
     processed = await pipeline.process(forwarded, adapters=adapters, expander=expander)
+    if processed.freebie_link is not None:
+        return processed.freebie_link
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id, with_for_update=True)
         if draft is None or draft.status != DraftStatus.CONVERTING:
-            return
+            return None
         if draft.processed_content is not None:
             # Another run of the job got there first.
-            return
+            return None
         draft.processed_content = processed.content.to_json()
         db.add_all(
             LinkResultRow(draft_id=draft_id, position=position, **link.to_json())
@@ -56,6 +61,7 @@ async def process_links(
         await db.commit()
     with log_context(links=len(processed.links)):
         logger.info("links processed")
+    return None
 
 
 async def link_results(db: AsyncSession, draft_id: uuid.UUID) -> list[LinkResult]:
