@@ -74,3 +74,9 @@ Seam: webhook and fake listener, real Postgres, as in `tests/test_duplicates.py`
 - **Known limits:** a listener forward the webhook can't match to a pickup is taken as forwarded by hand (as before), so its skip is told to the operator. An album part that arrives after its album was closed and skipped becomes a draft of its own, as a late part always did.
 - **Reviewed** (standards and spec, two agents): the first version deleted the draft and then queued a clear-up job, which a crash in between would have lost, leaving "Converting…" behind; replaced by the order above.
 - Tests: `tests/test_freebie_links.py` (10), `tests/test_daraz_links.py` (20 more). Full suite 496 passed; mypy and ruff clean. User manual updated.
+
+**2026-12-09 — burst.** `docker compose run --rm backend pytest -m burst -s` (`backend/tests/test_burst.py`), on this branch with tickets 01 and 03 in:
+
+- The campaign burst as it was (150 posts, 40 products, no Freebie or Page links): 150 posts in 65 s, shown at 9.2 to 9.3 and published at 18.1 to 18.4 posts a shortened minute, button answered after about 30 ms, over two runs. Within what campaign-burst ticket 11 measured, so processing links before "Converting…" did not slow it.
+- A mixed burst, new (`test_a_burst_with_freebie_and_page_links_…`): of every ten posts one has a Freebie link in sight, one has it behind a short link, and one has only a Page link (three pages, each shared with its own tracking). 150 posts in 53 s over two runs: 15 not forwarded, 15 forwarded and skipped, 15 Page link posts and 28 products published to each of three destinations, 77 Duplicates held. Nothing of a post with a Freebie link reached any chat, Daraz was asked once per product and once per page and never for a skipped post's product, no 429, no failed job, nothing left converting.
+- Not done: a live burst on the testing deployment.

@@ -49,3 +49,5 @@ Seam: webhook and fake listener, real Postgres; recognition in `tests/test_daraz
 - **Left as decided, worth knowing:** the cache is per page, so the affiliate link made for the first share of a page (with its display parameters) is used for later shares with other display parameters, for the cache's lifetime. `taskId` and `ownerId` are not in the tracking list and stay in a Clean URL.
 - **Reviewed** (standards and spec, two agents). Fixed after it: the page-name rule above, tracking names written percent-encoded, ADR-0008 and the **Clean URL** glossary entry.
 - Tests: `tests/test_page_links.py` (8), `tests/test_daraz_links.py` (17 more); `tests/test_freebie_links.py` updated (other Daraz pages are now converted, not other links). Full suite passed; mypy and ruff clean. User manual updated.
+
+**2026-12-09 — burst.** See the burst note in ticket 01: the mixed burst covers Page links too.
