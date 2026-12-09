@@ -147,20 +147,27 @@ Step 1 of the plan addresses 2 and 4 and part of 3. It cannot help with 1 or 5.
 
 ### Step 1: keep the cookie alive
 
-Backend only. Operators change nothing.
+Backend only. Operators change nothing. Built on 2026-12-09
+(`backend/tests/test_daraz_cookie_refresh.py` describes the behaviour).
 
 1. **Read Daraz's replies.** After every Daraz call (`generate` and `check_session` in
-   `backend/app/links/daraz.py`), read the `Set-Cookie` headers of the response.
-2. **Update the stored copy.** When Daraz sends a new value for a cookie on
-   `daraz.com.bd`, replace that value in the operator's stored set and seal it again.
-   This must not go through `connections.save` as it is, which deletes the operator's
-   cached affiliate links (`connections.py:150`). It needs its own "refresh" path that
-   keeps the cache, the status and `connected_at`.
+   `backend/app/links/daraz.py`), read the `Set-Cookie` headers of the response. Only a
+   successful answer counts: one that asks to log in sets a logged-out visitor's cookies,
+   and an error page's are not the session's.
+2. **Update the stored copy, as a browser would.** A cookie Daraz sets again for
+   `daraz.com.bd` takes its new value, a new one is added, and one Daraz deletes is
+   dropped. Cookies for any other site are ignored. This does not go through
+   `connections.save`, which deletes the operator's cached affiliate links: its own path
+   (`connections.refresh`) keeps the cache, the status and `connected_at`. Each call
+   reads the stored cookies again first, so drafts converting side by side all send the
+   latest.
 3. **Check every hour.** Set cron-job.org to call `/tick` hourly and lower
    `CONNECTION_CHECK_DUE_AFTER_SECONDS` to about 45 minutes (`config.py:143-147`). That
    is about 18 more cheap calls a day per connection.
 4. **Log names only.** Log the names and attributes (`Expires`, `Max-Age`, `Domain`) of
-   the cookies Daraz sends back, never the values.
+   the cookies Daraz sends back, never the values. The line reads
+   `Daraz set cookies: lzd_sid (domain=.daraz.com.bd path=/ httponly)`. No line means
+   Daraz set none.
 
 Keep the rule that one operator's cookies never reach another's calls
 (`merchants.py:125-133`): the refreshed cookies are stored per operator, and the shared

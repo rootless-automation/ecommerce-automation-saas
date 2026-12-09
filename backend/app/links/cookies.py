@@ -11,6 +11,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -132,7 +133,8 @@ class SetCookie:
     cookie: Cookie
     # Set already expired: how a server deletes a cookie.
     deleted: bool
-    # The names of the attributes it was set with ("domain", "max-age", …), for the logs.
+    # The attributes it was set with ("domain=.daraz.com.bd", "max-age=3600",
+    # "httponly"…), for the logs.
     attributes: tuple[str, ...]
 
 
@@ -161,22 +163,25 @@ def _set_cookie(header: str, host: str, site: str) -> SetCookie | None:
         cookie = Cookie(name, value, "." + domain, host_only=False)
     else:
         cookie = Cookie(name, value, host, host_only=True)
-    return SetCookie(cookie, _set_expired(attributes), tuple(attributes))
+    described = tuple(f"{key}={value}" if value else key for key, value in attributes.items())
+    return SetCookie(cookie, _already_expired(attributes), described)
 
 
-def _set_expired(attributes: dict[str, str]) -> bool:
-    """Max-Age wins over Expires (RFC 6265); neither is a session cookie."""
-    if (max_age := attributes.get("max-age")) is not None:
-        try:
-            return int(max_age) <= 0
-        except ValueError:
-            return False
-    if (expires := attributes.get("expires")) is not None:
-        try:
-            return parsedate_to_datetime(expires).timestamp() <= time.time()
-        except (TypeError, ValueError):
-            return False
-    return False
+def _already_expired(attributes: dict[str, str]) -> bool:
+    """The cookie was set with an expiry that has passed. Max-Age wins over Expires
+    (RFC 6265), unless it is not a number; with neither it is a session cookie."""
+    try:
+        return int(attributes.get("max-age", "")) <= 0
+    except ValueError:
+        pass
+    try:
+        expires = parsedate_to_datetime(attributes.get("expires", ""))
+    except (TypeError, ValueError):
+        return False
+    if expires.tzinfo is None:
+        # A date without a zone is GMT, as HTTP dates are.
+        expires = expires.replace(tzinfo=UTC)
+    return expires.timestamp() <= time.time()
 
 
 def updated(cookies: Sequence[Cookie], changes: Sequence[SetCookie]) -> list[Cookie]:

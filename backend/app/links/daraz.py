@@ -116,9 +116,9 @@ class DarazAdapter:
             raise GenerationFailed("Daraz didn't answer. Please try again.") from error
         if _asks_to_log_in(response):
             raise ConnectionExpired(EXPIRED)
-        await _keep_cookies(response, refresh)
         if not response.is_success:
             raise GenerationFailed(f"Daraz answered with an error ({response.status_code}).")
+        await _keep_cookies(response, refresh)
         try:
             answer = response.json()
         except ValueError:
@@ -145,9 +145,9 @@ class DarazAdapter:
             raise SessionCheckFailed(f"Daraz didn't answer ({type(error).__name__})") from error
         if _asks_to_log_in(response):
             raise ConnectionExpired(EXPIRED)
-        await _keep_cookies(response, refresh)
         if not response.is_success:
             raise SessionCheckFailed(f"Daraz answered with an error ({response.status_code})")
+        await _keep_cookies(response, refresh)
         try:
             answer = response.json()
         except ValueError:
@@ -168,31 +168,32 @@ def _dashboard_headers(credentials: Credentials) -> dict[str, str]:
 
 async def _keep_cookies(response: httpx.Response, refresh: Refresh | None) -> None:
     """Keep the cookies the dashboard set in this answer, as the operator's browser would:
-    a session whose stored cookies fall behind the dashboard's may be ended. Not for an
-    answer that asks to log in: its cookies are a logged-out visitor's."""
+    a session whose stored cookies fall behind the dashboard's may be ended. Only for an
+    answer of the logged-in dashboard: one that asks to log in sets a logged-out
+    visitor's cookies, and an error page's are not the session's either."""
     changes = cookies.parse_set_cookie(
         response.headers.get_list("Set-Cookie"), host=DASHBOARD_HOST, site=_SITE
     )
     if not changes:
         return
-    # Names and attribute names only: the values are the operator's session.
+    # Names and attributes (domain, lifetime…) only: the values are the operator's session.
     logger.info(
         "Daraz set cookies: %s",
         ", ".join(
-            f"{change.cookie.name} ({' '.join(change.attributes) or 'no attributes'})"
-            for change in changes
+            f"{set_.cookie.name} ({' '.join(set_.attributes) or 'no attributes'})"
+            for set_ in changes
         ),
     )
     if refresh is None:
         return
 
-    def change(credentials: Credentials) -> Credentials:
+    def with_these_set(credentials: Credentials) -> Credentials:
         stored = [cookies.Cookie.from_json(c) for c in credentials["cookies"]]
         kept = cookies.updated(stored, changes)
         return {**credentials, "cookies": [c.to_json() for c in kept]}
 
     try:
-        await refresh(change)
+        await refresh(with_these_set)
     except Exception:
         # The call to Daraz itself went well: its answer still counts.
         logger.exception("cookies Daraz set could not be kept")

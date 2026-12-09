@@ -2,20 +2,20 @@
 operator's stored ones, as a browser would keep them, so the stored copy does not go
 stale between pastes (docs/research/daraz-cookie-auto-capture.md, step 1)."""
 
+import asyncio
+
 import httpx
 import pytest
 
 from tests.conftest import (
     OPERATOR_TELEGRAM_ID,
     OTHER_OPERATOR_TELEGRAM_ID,
-    TICK_SECRET,
     LogIn,
     LogLines,
-    Portal,
     RunJobs,
     Webhook,
 )
-from tests.fake_daraz import ACCOUNT, FakeDaraz, cookie_editor_export
+from tests.fake_daraz import FakeDaraz, cookie_editor_export
 from tests.fake_telegram import FakeTelegram
 from tests.review_helpers import forward_and_review, operator_with_channels
 from tests.test_affiliate_conversion import (
@@ -29,26 +29,15 @@ from tests.test_affiliate_conversion import (
     lines,
     link_post,
 )
+from tests.test_daraz_expiry import CHECK_AT_EVERY_TICK, connect
+from tests.test_daraz_expiry import tick as tick_answered
 from tests.updates import entity, forwarded_post
 
 FRESH_SESSION = {"lzd_sid": "fresh-session", "_tb_token_": "fresh-token"}
 
-# Every active connection is due for a check at every tick.
-CHECK_AT_EVERY_TICK = pytest.mark.settings(connection_check_due_after_seconds=0)
-
-
-async def connect(
-    portal: Portal, fake_daraz: FakeDaraz, cookies: dict[str, str], *, account: str = ACCOUNT
-) -> None:
-    fake_daraz.log_in(cookies, account=account)
-    saved = await portal.connect_daraz(cookie_editor_export(cookies))
-    assert saved.status_code == 200, saved.text
-
 
 async def tick(client: httpx.AsyncClient, run_jobs: RunJobs) -> None:
-    response = await client.post("/tick", headers={"X-Tick-Secret": TICK_SECRET})
-    assert response.status_code == 200
-    await run_jobs()
+    assert (await tick_answered(client, run_jobs)).status_code == 200
 
 
 @CHECK_AT_EVERY_TICK
@@ -237,5 +226,71 @@ async def test_the_log_names_the_cookies_daraz_set_without_their_values(
     await tick(client, run_jobs)
 
     [line] = [line for line in log_lines() if line["message"].startswith("Daraz set cookies")]
-    assert line["message"] == "Daraz set cookies: lzd_sid (domain path httponly)"
+    assert line["message"] == "Daraz set cookies: lzd_sid (domain=.daraz.com.bd path=/ httponly)"
     assert "refreshed-session" not in str(log_lines())
+
+
+@CHECK_AT_EVERY_TICK
+async def test_the_cookies_of_an_answer_that_failed_are_not_kept(
+    client: httpx.AsyncClient, run_jobs: RunJobs, log_in: LogIn, fake_daraz: FakeDaraz
+) -> None:
+    await connect(await log_in(OPERATOR_TELEGRAM_ID), fake_daraz, SESSION)
+    fake_daraz.set_next(["lzd_sid=an-error-pages; Domain=.daraz.com.bd; Path=/"])
+    fake_daraz.fail_next(503)
+
+    await tick(client, run_jobs)
+    await tick(client, run_jobs)
+
+    assert fake_daraz.session_checks == [SESSION, SESSION]
+
+
+@CHECK_AT_EVERY_TICK
+async def test_cookies_set_in_two_answers_at_the_same_moment_are_both_kept(
+    client: httpx.AsyncClient, run_jobs: RunJobs, log_in: LogIn, fake_daraz: FakeDaraz
+) -> None:
+    operator = await log_in(OPERATOR_TELEGRAM_ID)
+    await connect(operator, fake_daraz, SESSION)
+    fake_daraz.set_next(["isg=set-in-the-session-check; Domain=.daraz.com.bd; Path=/"])
+
+    async def check_the_session() -> None:
+        await tick(client, run_jobs)
+        fake_daraz.set_next(["xlly_s=set-with-the-link; Domain=.daraz.com.bd; Path=/"])
+
+    # The session check runs, start to end, while Test connection waits for its link.
+    fake_daraz.while_making_next_link(check_the_session)
+    tested = await operator.test_daraz()
+    assert tested.status_code == 200, tested.text
+
+    await tick(client, run_jobs)
+
+    assert fake_daraz.session_checks[-1] == SESSION | {
+        "isg": "set-in-the-session-check",
+        "xlly_s": "set-with-the-link",
+    }
+
+
+@pytest.mark.settings(jobs_conversion_concurrency=2)
+async def test_a_draft_converting_beside_the_one_whose_answer_refreshed_a_cookie_sends_it_too(
+    log_in: LogIn,
+    send_update: Webhook,
+    run_workers: RunJobs,
+    fake_telegram: FakeTelegram,
+    fake_daraz: FakeDaraz,
+) -> None:
+    portal = await operator_with_channels(log_in, fake_telegram)
+    await connect(portal, fake_daraz, SESSION)
+    fake_daraz.refresh_next({"lzd_sid": "refreshed-session"})
+
+    async def daraz_takes_its_time() -> None:
+        # Long enough for the other draft to be waiting for its turn with Daraz.
+        await asyncio.sleep(0.3)
+
+    fake_daraz.while_making_next_link(daraz_takes_its_time)
+    await send_update(link_post(portal.telegram_user_id, WATCH))
+    await send_update(link_post(portal.telegram_user_id, FAN))
+
+    await run_workers()
+
+    assert len(fake_daraz.calls) == 2
+    assert fake_daraz.calls[1].cookies == SESSION | {"lzd_sid": "refreshed-session"}
+    assert (await portal.daraz_connection()).json()["status"] == "active"
