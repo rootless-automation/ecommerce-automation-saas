@@ -7,8 +7,8 @@ How work gets from a new branch to the client. The reasons are in
 
 | Branch | What it is | Rules |
 |---|---|---|
-| `main` | The source of truth. The only branch the client sees and the only one Render deploys. | Pull requests only, squash-merged. Never force-pushed. |
-| `development` | A disposable test bed for the current batch. | Never branch from it. Never merge it into anything. Reset to `main` after every release. |
+| `main` | The source of truth. The only branch the client sees and the only one production deploys. | Pull requests only, squash-merged. Never force-pushed. |
+| `development` | A disposable test bed for the current batch. The hosted test environment runs it. | Never branch from it. Never merge it into anything. Reset to `main` after every release. |
 | `migration` | The line of schema changes: model changes and migration files only. | Additive migrations only. Update it from `main` before writing a migration. Reset to `main` when everything on it has landed. |
 | `feature/…`, `fix/…`, `chore/…`, `docs/…` | Normal work. | Cut from `main`. Deleted after landing, never reused. |
 | `hotfix/…` | A fix for something broken on `main` that the client can see. | Cut from `main`. May skip `development`. No migrations. |
@@ -64,6 +64,16 @@ migration in a later release.
 Only model changes and migration files go on this branch. Feature code goes on the
 feature branch.
 
+- **Never edit or delete a migration once it has been pushed.** The test environment's
+  database may have run it already, and it is kept like production's
+  ([deployment-testing.md](deployment-testing.md), "The test database"). A fix is a new
+  migration on top.
+- **Another migration while the feature is in progress** is written here too, then merged
+  into the feature branch again. A migration written on the feature branch gives Alembic
+  two heads as soon as another branch adds one.
+- A feature that is rejected keeps its migration in the line. Remove what it added with
+  a clean-up migration in a later release.
+
 When every migration on it has landed on `main`, reset it:
 
 ```sh
@@ -78,15 +88,19 @@ git merge feature/12-auto-publish-limit
 git push
 ```
 
-Then run it locally (`backend/README.md`) and test the batch together.
+Run it locally first (`backend/README.md`). Then run [the checks](#the-checks), tag it
+and deploy it to the hosted test environment, where the testers try the batch together
+([deployment-testing.md](deployment-testing.md), "Testing a new batch"). A branch goes
+on to `main` only after it has passed there.
 
 - Resolve a conflict in this merge. Don't merge `development` into the feature branch to
   get rid of it: that would carry the other features' unreleased work into `main`.
 - If two branches in the batch bring the same schema line, there is nothing to do. If
   Alembic reports two heads here, a migration was written outside `migration`: move it
   there.
-- The database `development` runs on is a local throwaway. Never point `development` at
-  the production database.
+- `development` runs on a local throwaway database, and on the test environment's own
+  Supabase project. Never point `development` at the production database: its
+  migrations are not final.
 
 ## Land a branch on `main`
 
@@ -116,22 +130,32 @@ Render's auto-deploy is off, so nothing reaches the client until you deploy.
 1. Land every approved branch of the batch on `main`.
 2. `git switch main && git pull`, then run [the checks](#the-checks). This is the first
    time this exact combination runs, so don't skip it.
-3. Tag it and push the tag. Add `-2` for a second release on the same day.
+3. Tag it with an annotated tag and push the tag. Add `-2` for a second release on the
+   same day.
 
    ```sh
-   git tag release-2026-12-06 && git push origin release-2026-12-06
+   git tag -a release-2026-12-06 -m "Release 2026-12-06: <what changed>"
+   git push origin release-2026-12-06
    ```
 
+   An annotated tag records who tagged it, when, and why, which a plain tag doesn't;
+   `git show release-2026-12-06` shows it when you choose a version to roll back to.
 4. Deploy the backend and the portal by hand in Render
    ([deployment-render.md](deployment-render.md), "Routine deploys").
-5. Reset `development` and wipe the local database:
+5. Reset `development`, put the schema line back on it, and wipe the local database:
 
    ```sh
-   git switch development && git reset --hard main && git push --force-with-lease
+   git switch development && git reset --hard main
+   git merge migration          # nothing to merge if migration is at main
+   git push --force-with-lease
    (cd backend && docker compose --profile tunnel down -v)
    ```
 
-6. Merge any branch that is still in progress into the fresh `development` again.
+   Merging `migration` keeps every migration the test database has already applied on
+   the branch, so the test backend still starts. The test database is not wiped.
+6. Merge any branch that is still in progress into the fresh `development` again, and
+   deploy it to the test environment ([deployment-testing.md](deployment-testing.md),
+   "After a release").
 
 To roll back, redeploy the previous tag. The database is not rolled back; additive
 migrations are what make the older code safe on the newer schema.
@@ -174,4 +198,5 @@ Set once, by hand:
 - **GitHub, `main`:** require a pull request before merging; block force-pushes and
   deletion.
 - **GitHub, repository:** allow squash merging only.
-- **Render, backend and portal:** auto-deploy off; branch `main`.
+- **Render, production backend and portal:** auto-deploy off; branch `main`.
+- **Render, test backend and portal:** auto-deploy off; branch `development`.

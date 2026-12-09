@@ -1,8 +1,10 @@
 # Deploying the test environment, step by step
 
 How to put a hosted copy of the system up for a **closed test with 3 to 5 testers**, on
-free Render and Supabase plans, before the client uses production. Follow the steps in
-order; each ends with a check.
+free Render and Supabase plans. It runs the `development` branch: the batch of features
+and fixes under test. A branch reaches `main`, and so production, only after it has
+passed here ([branching.md](branching.md)). Follow the steps in order; each ends with a
+check.
 
 This page is complete on its own. [deployment-render.md](deployment-render.md) has the
 reference behind it (every setting, and troubleshooting).
@@ -67,8 +69,9 @@ at the same time, with the same channels listened: both would forward the same p
 
 ## Before you start
 
-- [ ] The repo on GitHub, with the branch to test pushed. Test `main`: it is what the
-      client will get.
+- [ ] The repo on GitHub, with `development` pushed and holding the batch to test
+      ([branching.md](branching.md), "Test on `development`"), and the checks passing on
+      it ([branching.md](branching.md), "The checks").
 - [ ] The Render, Supabase and cron-job.org accounts. No payment method is needed for the
       test services.
 - [ ] A **test bot** from @BotFather, and its token.
@@ -80,6 +83,11 @@ at the same time, with the same channels listened: both would forward the same p
 - [ ] The list of testers, 3 to 5 people. Each needs a Telegram account, a Daraz
       affiliate account, and two private channels of their own to create: a master
       channel and a test destination channel.
+
+If a test environment from before is still up, for example one that ran `main`, take it
+down first ([After the test](#after-the-test)) and start here from step 1. From this
+deploy on, the environment is kept, and its database follows the same rules as
+production's ([The test database](#the-test-database)).
 
 ## 1. Create the database (Supabase)
 
@@ -126,7 +134,7 @@ Don't use a Blueprint here. `render.yaml` describes production: a Blueprint made
 creates a paid service, and a sync puts it back on the paid plan if you change it in the
 dashboard.
 
-1. In Render: **New → Web Service**, pick the repo and the branch to test.
+1. In Render: **New → Web Service**, pick the repo and the branch `development`.
 2. Settings:
 
    | Setting | Value |
@@ -164,7 +172,7 @@ dashboard.
 
 ## 4. Deploy the portal (Render static site)
 
-1. **New → Static Site**, pick the same repo and branch.
+1. **New → Static Site**, pick the same repo and the branch `development`.
 2. Settings:
 
    | Setting | Value |
@@ -260,7 +268,28 @@ other sign: that is what the "disabled" notification is for.
 - [ ] In Render, **Billing → Monthly Included Usage** shows the hours of one free service
       only.
 
-## 10. Bring the testers in
+## 10. Tag the test build
+
+Tag what the test environment now runs, so that every report can name the build it was
+made on:
+
+```sh
+git switch development && git pull
+git tag -a test-2026-12-09 -m "Test build: feature/12-auto-publish-limit, fix/15-expiry-race"
+git push origin test-2026-12-09
+```
+
+- Use an annotated tag (`-a`), as for releases. It records who tagged it and when, and
+  the message lists the branches in the batch.
+- Name it `test-` and the date. Add `-2` for a second build on the same day.
+- Check that the commit Render shows on the latest deploy of the test backend is the one
+  `git rev-parse --short test-2026-12-09` prints.
+
+`development` is reset after every release, which drops its commits from the branch. The
+tag keeps the tested commit, so a problem found later can still be checked against
+exactly what was tested.
+
+## 11. Bring the testers in
 
 1. Send each tester the portal's URL, the test bot's username and the
    [user manual](user-manual.md).
@@ -273,9 +302,10 @@ other sign: that is what the "disabled" notification is for.
    between 60 and 120 minutes. A restart of the free service then loses nothing unless
    it lasts longer than the window.
 5. Agree where problems are reported, for example one Telegram group with the owner, and
-   what a report says: what they did, what they expected, what happened, and the time.
+   what a report says: the test build's tag, what they did, what they expected, what
+   happened, and the time.
 
-## 11. What the testers try
+## 12. What the testers try
 
 Give every tester this list. Between them, each line should be done by at least two
 people.
@@ -327,31 +357,72 @@ To measure speed as production will have it, change the test backend's instance 
 Standard for the hour of the burst and back to Free afterwards. Render bills that by the
 time used; it needs a payment method.
 
-## When the test is done
+## Testing a new batch
 
-The test has passed when:
+The environment stays up from batch to batch. Auto-deploy is off, so it runs only what
+you deploy. For each new batch:
 
-- every line in step 11 was done by at least two testers, and what failed is written
-  down as an issue;
+1. Merge the batch's branches into `development`, run the checks and push
+   ([branching.md](branching.md), "Test on `development`").
+2. Tag it as in [step 10](#10-tag-the-test-build), with the new date and the batch's
+   branches in the message.
+3. In Render, on the test backend and then on the test portal: **Manual Deploy → Deploy
+   latest commit**. The backend runs any new migrations as it starts.
+4. Run step 6 again if the batch handles a new kind of Telegram update.
+5. `curl <backend>/health`, and check that every listener is listening again.
+6. Tell the testers the new tag and what changed, and point them at the lines in step 12
+   that cover it.
+
+To go back to the previous build, use Render's **Rollback** on both services. The
+database is not rolled back; additive migrations keep the older code working on it.
+
+### After a release
+
+A release resets `development` to `main` ([branching.md](branching.md), "Release"). Then
+deploy the test environment again as above, so that it runs what is on the branch.
+
+The test database may hold a migration that `main` doesn't have yet, from a branch still
+in progress. The reset in branching.md merges `migration` back into `development` for
+that reason, so the backend still finds every migration the database has run.
+
+### The test database
+
+The test database is kept from batch to batch, and treated like production's:
+
+- It is never wiped and never rolled back. Testers don't set up again for each batch.
+- Migrations are additive only, and written on `migration` only
+  ([branching.md](branching.md), "Add a migration").
+- A migration is never edited or deleted once it has run here. A fix is a new migration.
+  Alembic records the old one as applied and would not run the edited version, so the
+  test schema would no longer be the one production gets.
+
+## When the batch has passed
+
+The batch has passed when:
+
+- every line in step 12 that its changes touch was done by at least two testers, and
+  what failed is written down as an issue;
 - no post was lost and none was published twice;
 - nothing open is something the client must not see.
 
-Then deploy production with [deployment-production.md](deployment-production.md).
-Nothing moves over from here: production has its own database and its own keys, so the
-testers who become operators set up again there.
+Then land each branch that passed on `main` by its own pull request, and leave out the
+ones that failed ([branching.md](branching.md), "Land a branch on `main`" and
+"Release"). Deploy production with [deployment-production.md](deployment-production.md):
+the whole guide the first time, "Releasing a new version" after that. Nothing moves over
+from here: production has its own database and its own keys, so testers who become
+operators set up again there.
 
 ### After the test
+
+When the test environment is no longer needed:
 
 - [ ] Each tester disconnects their listener account in the portal, and ends the
       system's session in Telegram (**Settings → Devices**).
 - [ ] Each tester logs out of Daraz's affiliate dashboard in the browser the cookies
       came from, which ends the session the cookies carry.
 - [ ] Pause the two cron-job.org jobs.
-- [ ] Suspend the test backend, or keep it for the next batch. If you keep it, deploy
-      the new version by hand (**Manual Deploy**) and run step 6 again when the release
-      handles a new kind of Telegram update.
-- [ ] If the environment is not needed again, delete the Supabase project: it holds the
-      testers' encrypted cookies and sessions.
+- [ ] Suspend the test backend and the test portal.
+- [ ] Delete the Supabase project: it holds the testers' encrypted cookies and sessions.
 
 ## Limits to watch
 
@@ -374,3 +445,4 @@ testers who become operators set up again there.
 | Every free service is suspended | The free hours ran out. They come back at the start of the next month. |
 | The production bot stopped getting updates | Its webhook was pointed at this environment. Run step 6 of the production guide again, and use the test bot here. |
 | A tester's posts appear twice | Their Telegram account is connected as a listener in two environments. Disconnect one. |
+| The backend refuses to start, with `Can't locate revision` in its log | The test database holds a migration the deployed code doesn't have. Merge `migration` into `development`, push and deploy again. If it still fails, the migration was written outside `migration` or deleted from it: find it in the last `test-` tag (`git log <tag> -- backend/migrations/versions`), put it back on `migration`, and merge `migration` into `development` again. |

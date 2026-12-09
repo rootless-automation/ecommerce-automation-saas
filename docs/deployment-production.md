@@ -28,7 +28,8 @@ The steps use these names. Replace them with the real ones Render gives you:
 Have these ready:
 
 - [ ] The repo on GitHub with `main` up to date, and the checks passing on it
-      ([branching.md](branching.md), "The checks").
+      ([branching.md](branching.md), "The checks"). Everything on `main` has passed the
+      test environment first ([deployment-testing.md](deployment-testing.md)).
 - [ ] A Render account connected to that GitHub account, with a **payment method** on
       the workspace. The backend's instance is paid.
 - [ ] A Supabase account and a cron-job.org account.
@@ -248,8 +249,13 @@ Tag what is now live, so that there is a named version to roll back to:
 
 ```sh
 git switch main && git pull
-git tag release-2026-12-09 && git push origin release-2026-12-09
+git tag -a release-2026-12-09 -m "Release 2026-12-09: <what changed>"
+git push origin release-2026-12-09
 ```
+
+Use an annotated tag (`-a`). It records who tagged it, when, and the message, which a
+plain tag doesn't; `git show release-2026-12-09` shows them when you choose a version to
+roll back to. Add `-2` for a second release on the same day.
 
 ## 11. Bring the operators in
 
@@ -309,8 +315,8 @@ instance type.
 
 Auto-deploy is off on both services. For each release:
 
-1. Land the batch on `main`, run the checks, tag it and push the tag
-   ([branching.md](branching.md), "Release").
+1. Land the branches that passed the test environment on `main`, run the checks, tag it
+   and push the tag ([branching.md](branching.md), "Release").
 2. In Render, on the backend and then on the portal: **Manual Deploy → Deploy latest
    commit**. The backend runs any new migrations as it starts.
 3. Run step 6 again if the release handles a new kind of Telegram update.
