@@ -58,6 +58,10 @@ Any link in a forwarded post that does not belong to a merchant enabled for the 
 **Failed link**:
 A merchant link the system could not turn into an affiliate link. The operator can retry it, publish with its clean URL, or reject the draft.
 
+**Freebie link**:
+A link to Daraz's page for sharing one person's freebie task (on `pages.daraz.com.bd`, with a `wh_pid` ending in `/slash/slash-share`), which asks readers to help that person, not to buy a product. A post with one is skipped whole, however it arrived: no **Draft** is made and its products are not remembered for spotting a **Duplicate**. A post forwarded by hand gets a reply in the **Operator chat** saying so; a post from a **Listened channel** is skipped without a word. A **Source edit** that adds one is not applied, with a note under the post in the **Master channel**. The rule is fixed, not a setting. Daraz's other pages on that host (campaign pages, the freebie chooser `slash-choose`) are not Freebie links.
+_Avoid_: Referral link, slash link, share link
+
 **Link generator**:
 The tool in a merchant's affiliate dashboard that turns a product URL into an affiliate link (the merchants call it "deep link generation").
 _Avoid_: Deep link (also means links that open the merchant's mobile app)
