@@ -4,7 +4,7 @@
 
 **Blocked by:** nothing.
 
-**Status:** ready-for-agent
+**Status:** done, except the Source edit decision (waits for follow-the-source)
 
 ## Why
 
@@ -30,31 +30,31 @@ Not Freebie links (Page links, see ticket 02):
 
 ## Decisions (grilled 2026-12-09)
 
-- [ ] **Recognition** belongs to the Daraz merchant adapter. It is a positive match only: a link that is not recognised is treated as it is today.
-- [ ] **Short links:** the check runs on the link as expanded (the pipeline already expands `s.`/`c.daraz.com.bd` and shorteners). A link that could not be expanded is treated as it is today; the post is not skipped on suspicion.
-- [ ] **The whole post is skipped**, including a post that also has product links. Nothing is stripped. An **Album** with a Freebie link in any item is skipped as one post.
-- [ ] **Order:** the skip is decided after expansion and before anything else is done with the post's links: no link generator call, no draft in the master channel, and the post's products are **not remembered** for spotting a Duplicate (a later clean post of the same products is not a Duplicate of it).
-- [ ] **Hand-forwarded post:** skipped too, and the bot replies to the forward in the operator chat: "Skipped: this post has a Freebie link."
-- [ ] **Listened pickup:** skipped with nothing sent to the operator. One log line with the operator, chat, message and matched link. The pickup is settled as other pickups that make no draft are, so the listener's copy is still deleted from its chat with the bot.
-- [ ] **Listener:** a post in which an unshortened Freebie link is already visible is not forwarded to the bot at all, even when it also has a link of an enabled merchant (it would be skipped anyway, and forwards are scarce in a burst). It still counts as heard and seen.
+- [x] **Recognition** belongs to the Daraz merchant adapter. It is a positive match only: a link that is not recognised is treated as it is today.
+- [x] **Short links:** the check runs on the link as expanded (the pipeline already expands `s.`/`c.daraz.com.bd` and shorteners). A link that could not be expanded is treated as it is today; the post is not skipped on suspicion.
+- [x] **The whole post is skipped**, including a post that also has product links. Nothing is stripped. An **Album** with a Freebie link in any item is skipped as one post.
+- [x] **Order:** the skip is decided after expansion and before anything else is done with the post's links: no link generator call, no draft in the master channel, and the post's products are **not remembered** for spotting a Duplicate (a later clean post of the same products is not a Duplicate of it).
+- [x] **Hand-forwarded post:** skipped too, and the bot replies to the forward in the operator chat: "Skipped: this post has a Freebie link."
+- [x] **Listened pickup:** skipped with nothing sent to the operator. One log line with the operator, chat, message and matched link. The pickup is settled as other pickups that make no draft are, so the listener's copy is still deleted from its chat with the bot.
+- [x] **Listener:** a post in which an unshortened Freebie link is already visible is not forwarded to the bot at all, even when it also has a link of an enabled merchant (it would be skipped anyway, and forwards are scarce in a burst). It still counts as heard and seen.
 - [ ] **Source edit** that adds a Freebie link to a followed post: not applied. What is published, or the draft still waiting, keeps its earlier content, and the note under the post in the master channel reads "Source edit not applied: it adds a Freebie link." This is the existing path for an edit that can't be used, with one more reason.
-- [ ] **Hand-edited draft:** unchanged. A Freebie link the operator types into a draft in the master channel is published as written.
-- [ ] **Fixed rule:** no setting, no portal control, no schema change.
+- [x] **Hand-edited draft:** unchanged. A Freebie link the operator types into a draft in the master channel is published as written.
+- [x] **Fixed rule:** no setting, no portal control, no schema change.
 
 ## Tests
 
 Seam: webhook and fake listener, real Postgres, as in `tests/test_duplicates.py`; recognition in `tests/test_daraz_links.py`.
 
-- [ ] Recognition: each of the four sample shapes → Freebie link; `wh_pid` unencoded and percent-encoded; `slash-choose`, a megascenario campaign page, an affiliate-shared channel page, a product page with `laz_share_info` → not.
-- [ ] Hand forward with only a Freebie link → no draft, the reply in the operator chat.
-- [ ] Hand forward with a Freebie link and a product link → no draft, the reply, no link generator call.
-- [ ] Listened post with an `s.daraz.com.bd` link that expands to a Freebie link → forwarded, no draft, nothing sent to the operator, the listener's copy deleted.
-- [ ] Listened post with an unshortened Freebie link and a product link → not forwarded; the channel's last seen message moves on.
-- [ ] Short link whose expansion fails → a draft as today.
-- [ ] Product X with a Freebie link (skipped), then product X alone from a listened channel → a normal draft, not a Duplicate.
-- [ ] Album with a Freebie link in one item's caption → no draft.
+- [x] Recognition: each of the four sample shapes → Freebie link; `wh_pid` unencoded and percent-encoded; `slash-choose`, a megascenario campaign page, an affiliate-shared channel page, a product page with `laz_share_info` → not.
+- [x] Hand forward with only a Freebie link → no draft, the reply in the operator chat.
+- [x] Hand forward with a Freebie link and a product link → no draft, the reply, no link generator call.
+- [x] Listened post with an `s.daraz.com.bd` link that expands to a Freebie link → forwarded, no draft, nothing sent to the operator, the listener's copy deleted.
+- [x] Listened post with an unshortened Freebie link and a product link → not forwarded; the channel's last seen message moves on.
+- [x] Short link whose expansion fails → a draft as today.
+- [x] Product X with a Freebie link (skipped), then product X alone from a listened channel → a normal draft, not a Duplicate.
+- [x] Album with a Freebie link in one item's caption → no draft.
 - [ ] Source edit adding a Freebie link to a published followed post → destinations unchanged, the note in the master channel; the same for a draft still waiting.
-- [ ] A post with only a `slash-choose` or campaign-page link → as today.
+- [x] A post with only a `slash-choose` or campaign-page link → as today.
 
 ## Out of scope
 
@@ -62,3 +62,15 @@ Seam: webhook and fake listener, real Postgres, as in `tests/test_duplicates.py`
 - Telling the operator how many listened posts were skipped. Add a count later if operators ask where posts went.
 
 ## Comments
+
+**2026-12-09 (implemented, branch `feature/safeguard-before-link-generation`):**
+
+- **Recognition:** `MerchantAdapter.is_freebie_link`, for Daraz in `app/links/daraz.py`: host `pages.daraz.com.bd` and a `wh_pid` ending in `/slash/slash-share`. It is separate from `matches`, which still does not accept `pages.daraz.com.bd` (Page links stay other links until ticket 02).
+- **Pipeline:** a Freebie link gets `LinkStatus.FREEBIE`, after expansion. Expansion stops on reaching one, so the page itself is not fetched. The status is never stored: the post's draft is deleted first.
+- **The skip** (`app/review.py` `_skip_for_freebie_link`, from `send_preview`): the webhook only records forwards, so the post is a draft row for a moment. `send_preview` now processes links before it sends "Converting…", so a skipped post shows nothing in the master channel, not even for a moment. `process_links` stores nothing for such a post (`duplicates.spot` is not reached) and returns the link; the draft is then deleted, with one log line "post skipped: it has a Freebie link" carrying the draft, the operator, the listened channel, the source chat and the link as expanded. The forward's message ID is not in it (not stored for a listened post).
+- **The reply:** for a hand forward, "Skipped: this post has a Freebie link." is sent in the operator chat before the draft is deleted, so a job stopped in between tells the operator again and never not at all. It is a reply to the forward itself (an album's first item): `send_preview` now carries the forward's message ID. A draft whose conversion was resumed by `/tick` has no such ID, and gets the note as a plain message.
+- **Listener:** `worth_forwarding` is false for a post with an unshortened Freebie link, live and in catch-up; `_pick_up` logs it.
+- **Not done — Source edit:** following the source (ADR-0009, `.scratch/follow-the-source/`) is not implemented yet, so there is no Source edit to refuse. Tickets 03 and 04 there must treat an edit that adds a Freebie link as one that can't be applied, with the note "Source edit not applied: it adds a Freebie link." `ProcessedPost.freebie_link` is what they should test.
+- **Known limits:** a listener forward the webhook can't match to a pickup is taken as forwarded by hand (as before), so its skip is told to the operator. An album part that arrives after its album was closed and skipped becomes a draft of its own, as a late part always did.
+- **Reviewed** (standards and spec, two agents): the first version deleted the draft and then queued a clear-up job, which a crash in between would have lost, leaving "Converting…" behind; replaced by the order above.
+- Tests: `tests/test_freebie_links.py` (10), `tests/test_daraz_links.py` (20 more). Full suite 496 passed; mypy and ruff clean. User manual updated.

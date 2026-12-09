@@ -81,6 +81,12 @@ class MerchantAdapter(Protocol):
         """A link of this merchant that only names its product once expanded."""
         ...
 
+    def is_freebie_link(self, url: str) -> bool:
+        """A Freebie link (CONTEXT.md): a page of this merchant's that asks readers to
+        help one person get a freebie. A post with one is skipped whole. It need not be
+        a link `matches` accepts."""
+        ...
+
     def extract(self, url: str) -> Product | None:
         """The product the link points to; None for this merchant's other pages."""
         ...

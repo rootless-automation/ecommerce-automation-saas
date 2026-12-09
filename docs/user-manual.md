@@ -26,6 +26,7 @@ When one person does both, follow Part A and then Part B.
 | Choose an **approval mode** per listened channel and for your own forwards: review each draft, or auto-publish clean ones | Works |
 | Cap auto-publishing with an hourly **auto-publish limit**, and catch up on posts missed during a restart | Works |
 | Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
+| Skip every post with a **Freebie link** (Daraz's "help me get this for free" share page): no draft is made of it | Works in tests |
 
 A draft's post in your master channel shows it exactly as it will be published, with your
 affiliate links in it.
@@ -436,6 +437,7 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 | A result with `✓`, `✗` or `?` per channel | A draft did not reach every channel. `?` means the post may have gone out; check the channel. |
 | A review summary starting `Auto-publish limit reached (200/h)` | The hourly limit was reached, so this draft waits for your review. |
 | A review summary starting `Same products as a post from <channel>, …` (or `as your forward`) | A duplicate: a post with the same products arrived within your duplicate window. Publish it or reject it. |
+| `Skipped: this post has a Freebie link.` (a reply in your chat with the bot) | The post you forwarded links to Daraz's page for sharing someone's freebie task, so no draft was made of it, even if it also had product links. Such a post from a listened channel is skipped without a message. To publish the rest, post it yourself without that link. |
 | `✏️ Edited by hand: it will be published exactly as it is now.` | Someone edited the post, and the system has the edit (B5). |
 
 With the master channel muted in Telegram, an auto-published post doesn't notify you.

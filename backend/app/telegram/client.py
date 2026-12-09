@@ -77,8 +77,16 @@ class TelegramClient:
         *,
         reply_markup: dict[str, Any] | None = None,
         link_preview: bool = True,
+        reply_to: int | None = None,
     ) -> dict[str, Any]:
+        """`reply_to`: the message in the chat this one answers (sent as a plain message
+        if that one is gone)."""
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+        if reply_to is not None:
+            payload["reply_parameters"] = {
+                "message_id": reply_to,
+                "allow_sending_without_reply": True,
+            }
         if entities:
             payload["entities"] = entities
         if reply_markup:

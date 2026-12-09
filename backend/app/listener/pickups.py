@@ -76,9 +76,18 @@ def _merchants_of(post: ChannelPost, adapters: Sequence[MerchantAdapter]) -> set
     return {adapter.id for adapter in adapters for url in post.urls if adapter.matches(url)}
 
 
+def _freebie_link_of(post: ChannelPost, adapters: Sequence[MerchantAdapter]) -> str | None:
+    """The post's first Freebie link that shows as one without being expanded."""
+    return next((url for url in post.urls if any(a.is_freebie_link(url) for a in adapters)), None)
+
+
 def worth_forwarding(post: ChannelPost, forwarding: ForwardingSettings) -> bool:
-    """A post with a link of an enabled merchant, and not the bot's own."""
+    """A post with a link of an enabled merchant, not the bot's own, and without a
+    Freebie link in sight: the bot would skip it whole (one behind a short link is only
+    found there)."""
     if forwarding.bot_id in (post.sender_id, post.via_bot_id):
+        return False
+    if _freebie_link_of(post, forwarding.adapters) is not None:
         return False
     return bool(_merchants_of(post, forwarding.adapters))
 
@@ -368,7 +377,11 @@ async def _pick_up(
         logger.warning("listened channel is the master channel; post skipped")
         return False
     if not worth_forwarding(post, forwarding):
-        logger.debug("post without a merchant link, or the bot's own, skipped")
+        if (freebie_link := _freebie_link_of(post, forwarding.adapters)) is not None:
+            with log_context(link=freebie_link):
+                logger.info("post skipped: it has a Freebie link")
+        else:
+            logger.debug("post without a merchant link, or the bot's own, skipped")
         return False
     if await may_use_bot(db, user_id) is None:
         logger.info("operator may no longer use the bot; post skipped")

@@ -2,7 +2,7 @@
 
 import re
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import httpx
 
@@ -47,6 +47,12 @@ EXPIRED = (
     "the portal."
 )
 
+# Daraz's campaign and feature pages: one router page, which `wh_pid` names the page of.
+_PAGES_HOST = "pages.daraz.com.bd"
+# The page for sharing one person's freebie task (a Freebie link, see CONTEXT.md), as the
+# end of its `wh_pid`. The same feature's other pages (slash-choose) are not.
+_FREEBIE_SHARE_PAGE = "/slash/slash-share"
+
 # The last path segment of a product page: "<name>-i<itemId>[-s<skuId>].html", where the
 # name may be empty.
 _PRODUCT_PAGE = re.compile(r"(?:^|-)i(\d+)(?:-s(\d+))?\.html$")
@@ -80,6 +86,16 @@ class DarazAdapter:
 
     def is_short_link(self, url: str) -> bool:
         return _host(url) in _SHORT_HOSTS
+
+    def is_freebie_link(self, url: str) -> bool:
+        # Only the page is looked at: the referral parameters these links carry
+        # (taskId, ownerId, laz_share_info) are on pages worth publishing too.
+        # Telegram marks "pages.daraz.com.bd/…" as a URL too.
+        url = url if "://" in url else "https://" + url
+        if _host(url) != _PAGES_HOST:
+            return False
+        pages = parse_qs(urlsplit(url).query).get("wh_pid", [])
+        return any(page.rstrip("/").endswith(_FREEBIE_SHARE_PAGE) for page in pages)
 
     def extract(self, url: str) -> Product | None:
         if _host(url) not in _SITE_HOSTS:

@@ -125,3 +125,74 @@ def test_daraz_link_recognition(
     else:
         assert product is not None
         assert (product.key, product.clean_url) == (product_key, clean_url)
+
+
+_ROUTER = "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router"
+_SHARE = "%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-share"
+
+# Freebie links: Daraz's page for sharing one person's freebie task, as operators met them
+# (2026-12-09), and the same page written other ways.
+FREEBIE_LINKS = [
+    f"{_ROUTER}?hybrid=1&data_prefetch=true&prefetch_replace=1&at_iframe=1&disable_smb=true"
+    f"&wh_pid={_SHARE}&taskId=54632759&ownerId=700555110010&dsource=share"
+    "&laz_share_info=7066632402_0_12300_700555110010_7066634402_referral"
+    "&laz_token=10d34bed396345971617cc9136e0ce76&exlaz=e_mC6GmVw4%3D&sub_aff_id=social_share"
+    "&sub_id2=7066632402&sub_id3=700555110010&sub_id6=CPI_EXLAZ",
+    f"{_ROUTER}?hybrid=1&data_prefetch=true&prefetch_replace=1&at_iframe=1&disable_smb=true"
+    f"&wh_pid={_SHARE}&taskId=54640528&ownerId=700555110010&dsource=share"
+    "&laz_share_info=7066629479_0_12300_700555110010_7066631479_referral"
+    "&laz_token=c26819faee2710185aaf96d66131e86f&sub_aff_id=social_share&sub_id2=7066629479",
+    f"{_ROUTER}?hybrid=1&data_prefetch=true&prefetch_replace=1&at_iframe=1&disable_smb=true"
+    f"&wh_pid={_SHARE}&taskId=54628932&ownerId=700555110010&dsource=share"
+    "&laz_share_info=7066625542_0_12300_700555110010_7066627542_referral"
+    "&laz_token=11aedafe54768e2b56917998d5e50e1e&sub_aff_id=social_share&sub_id2=7066625542",
+    f"{_ROUTER}?hybrid=1&data_prefetch=true&prefetch_replace=1&at_iframe=1&disable_smb=true"
+    f"&wh_pid={_SHARE}&taskId=54640551&ownerId=700047183147&dsource=share"
+    "&laz_share_info=7066611911_0_12300_700047183147_7066613911_referral"
+    "&laz_token=49fb922c8c3df82e68c6b609edaa594e&sub_aff_id=social_share&sub_id2=7066611911",
+    # Nothing but the page: the referral parameters are not what makes it one.
+    f"{_ROUTER}?wh_pid={_SHARE}",
+    # Not percent-encoded, upper-case host, no scheme (as Telegram marks bare links).
+    f"{_ROUTER}?wh_pid=/lazada/channel/bd/slash/slash-share&taskId=1",
+    f"https://PAGES.DARAZ.COM.BD/wow/gcp/route/daraz/bd/upr/router?hybrid=1&wh_pid={_SHARE}",
+    f"pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid={_SHARE}",
+]
+
+# Daraz's other pages (Page links), products and short links: never Freebie links.
+NOT_FREEBIE_LINKS = [
+    # The freebie chooser, on the same feature.
+    f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-choose"
+    "&hide_h5_title=true&spm=a2a0e.tm80335411.icons.d5_LazAuto",
+    # A campaign page.
+    f"{_ROUTER}?pha=true&hybrid=1"
+    "&wh_pid=%2Flazada%2Fmegascenario%2Fbd%2F12-12-sale-2026%2F12-12-sale"
+    "&spm=a2a0e.tm80335411.campaignbanner.1",
+    # A channel page shared by another affiliate: the same share parameters as a freebie.
+    f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Felectronics-2024%2FelectroSpace"
+    "&exlaz=e_TIEF94&dsource=share"
+    "&laz_share_info=7066658284_1_9300_700009863871_7066660284_copy-shareoffer-campaign-default"
+    "&laz_token=b1656484b345dda1bf3fad725380cbf5",
+    # A page whose name only starts like the share page's, and one with no page at all.
+    f"{_ROUTER}?wh_pid={_SHARE}-rules",
+    f"{_ROUTER}?hybrid=1&taskId=54632759&ownerId=700555110010",
+    # The page named somewhere else than in wh_pid, or on another host.
+    f"{_ROUTER}?wh_pid=%2Flazada%2Fchannel%2Fbd%2Fhome&next={_SHARE}",
+    f"https://www.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid={_SHARE}",
+    f"https://pages.daraz.pk/wow/gcp/route/daraz/pk/upr/router?wh_pid={_SHARE}",
+    f"https://pages.daraz.com.bd.example.com/router?wh_pid={_SHARE}",
+    # A product shared from the app, and a short link (only known once expanded).
+    "https://www.daraz.com.bd/products/power-bank-i333222111-s1650000002.html"
+    "?dsource=share&laz_share_info=123_100_200_0_100_referral",
+    "https://s.daraz.com.bd/s.ZK4Ab",
+    "not a link",
+]
+
+
+@pytest.mark.parametrize("url", FREEBIE_LINKS)
+def test_a_freebie_link_is_recognised(url: str) -> None:
+    assert DarazAdapter().is_freebie_link(url) is True
+
+
+@pytest.mark.parametrize("url", NOT_FREEBIE_LINKS)
+def test_other_daraz_links_are_not_freebie_links(url: str) -> None:
+    assert DarazAdapter().is_freebie_link(url) is False
