@@ -21,6 +21,7 @@ from app.jobs import Jobs
 from app.links.merchants import (
     ConnectionExpired,
     Credentials,
+    CredentialsChange,
     GenerationFailed,
     MerchantAdapter,
 )
@@ -173,6 +174,40 @@ async def credentials(
     return json.loads(opened), row.connected_at
 
 
+async def refresh(
+    db: AsyncSession,
+    vault: Vault,
+    user_id: uuid.UUID,
+    merchant: str,
+    connected_at: datetime,
+    change: CredentialsChange,
+) -> Credentials | None:
+    """Apply what the merchant's answer changed (a refreshed session cookie, say) to the
+    credentials saved at `connected_at`, and commit; returns them as they are now. They
+    stay the same connection: its status, the time it was saved and the operator's cached
+    affiliate links are kept. None if new credentials were saved meanwhile (the change is
+    not theirs). The row is locked while it changes, so two answers at once both count."""
+    row = await db.scalar(
+        select(MerchantConnection)
+        .where(
+            MerchantConnection.user_id == user_id,
+            MerchantConnection.merchant == merchant,
+            MerchantConnection.connected_at == connected_at,
+        )
+        .with_for_update()
+    )
+    if row is None:
+        await db.rollback()
+        return None
+    context = _context(user_id, merchant)
+    stored: Credentials = json.loads(vault.open(row.secret, context=context))
+    changed = change(stored)
+    if changed != stored:
+        row.secret = vault.seal(json.dumps(changed).encode(), context=context)
+    await db.commit()
+    return changed
+
+
 async def verify(
     db: AsyncSession, vault: Vault, jobs: Jobs, user_id: uuid.UUID, adapter: MerchantAdapter
 ) -> VerifyResult:
@@ -185,7 +220,11 @@ async def verify(
     error: str | None = None
     asked_at = datetime.now(UTC)
     try:
-        affiliate_url = await adapter.generate(adapter.test_product, creds)
+        affiliate_url = await adapter.generate(
+            adapter.test_product,
+            creds,
+            refresh=lambda change: refresh(db, vault, user_id, adapter.id, connected_at, change),
+        )
         await record_verified(db, jobs, user_id, adapter.id, connected_at, asked_at=asked_at)
     except ConnectionExpired as expired:
         error = str(expired)

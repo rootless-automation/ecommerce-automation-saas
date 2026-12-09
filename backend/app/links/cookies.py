@@ -9,7 +9,9 @@ a JSON list of objects with (at least) `name`, `value` and `domain`, plus `hostO
 import json
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from app.links.merchants import CredentialsRefused
@@ -121,6 +123,77 @@ def _live(entry: dict[str, Any], now: float) -> bool:
     """Session cookies (no expiry) and cookies that have not expired yet."""
     expires = entry.get("expirationDate")
     return not isinstance(expires, int | float) or isinstance(expires, bool) or expires > now
+
+
+@dataclass(frozen=True)
+class SetCookie:
+    """A cookie a server set in an answer (one Set-Cookie header)."""
+
+    cookie: Cookie
+    # Set already expired: how a server deletes a cookie.
+    deleted: bool
+    # The names of the attributes it was set with ("domain", "max-age", …), for the logs.
+    attributes: tuple[str, ...]
+
+
+def parse_set_cookie(headers: Sequence[str], *, host: str, site: str) -> list[SetCookie]:
+    """The cookies these Set-Cookie headers of an answer from `host` set, as a browser
+    would take them: for `host` alone, or for a domain `host` belongs to within `site`.
+    Anything else is left out."""
+    return [found for header in headers if (found := _set_cookie(header, host, site))]
+
+
+def _set_cookie(header: str, host: str, site: str) -> SetCookie | None:
+    pair, *rest = header.split(";")
+    name, separator, value = pair.partition("=")
+    name, value = name.strip(), value.strip()
+    if not separator or not _NAME.fullmatch(name) or _BAD_VALUE.search(value):
+        return None
+    attributes = {
+        key.strip().lower(): attribute_value.strip()
+        for key, _, attribute_value in (attribute.partition("=") for attribute in rest)
+        if key.strip()
+    }
+    domain = attributes.get("domain", "").lower().lstrip(".")
+    if domain:
+        if not (_within(domain, site) and _within(host, domain)):
+            return None
+        cookie = Cookie(name, value, "." + domain, host_only=False)
+    else:
+        cookie = Cookie(name, value, host, host_only=True)
+    return SetCookie(cookie, _set_expired(attributes), tuple(attributes))
+
+
+def _set_expired(attributes: dict[str, str]) -> bool:
+    """Max-Age wins over Expires (RFC 6265); neither is a session cookie."""
+    if (max_age := attributes.get("max-age")) is not None:
+        try:
+            return int(max_age) <= 0
+        except ValueError:
+            return False
+    if (expires := attributes.get("expires")) is not None:
+        try:
+            return parsedate_to_datetime(expires).timestamp() <= time.time()
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def updated(cookies: Sequence[Cookie], changes: Sequence[SetCookie]) -> list[Cookie]:
+    """`cookies` after a server set `changes`: a cookie set again takes its new value in
+    its place, a deleted one is dropped, and a new one is added (up to MAX_COOKIES)."""
+    kept = {_identity(c): c for c in cookies}
+    for change in changes:
+        identity = _identity(change.cookie)
+        if change.deleted:
+            kept.pop(identity, None)
+        elif identity in kept or len(kept) < MAX_COOKIES:
+            kept[identity] = change.cookie
+    return list(kept.values())
+
+
+def _identity(cookie: Cookie) -> tuple[str, str]:
+    return cookie.name, cookie.domain.lstrip(".")
 
 
 def cookie_header(cookies: list[Cookie]) -> str:

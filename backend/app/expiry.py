@@ -112,7 +112,12 @@ async def check_connection_job(context: procrastinate.JobContext, connection_id:
             await db.commit()
             try:
                 async with pacer.turn(user_id, merchant):
-                    await adapter.check_session(credentials)
+                    await adapter.check_session(
+                        credentials,
+                        refresh=lambda change: connections.refresh(
+                            db, vault, user_id, merchant, connected_at, change
+                        ),
+                    )
             except ConnectionExpired as expired:
                 logger.info("session check found the connection expired")
                 await connections.record_expired(

@@ -1,6 +1,6 @@
 """The merchant adapter interface: what the link pipeline needs from each merchant."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any, Protocol
@@ -29,6 +29,14 @@ class CredentialForm:
 # A merchant connection's credentials as its adapter reads them from what the operator
 # pasted (JSON-serialisable; the vault stores them encrypted).
 Credentials = Mapping[str, Any]
+
+
+# What a merchant's answer changes in a connection's credentials (a refreshed session
+# cookie, say): given the stored credentials, the ones to store in their place.
+CredentialsChange = Callable[[Credentials], Credentials]
+# Applies such a change to the connection's stored credentials. Adapters call it when an
+# answer carries one, so the stored copy stays the session's latest.
+Refresh = Callable[[CredentialsChange], Awaitable[object]]
 
 
 class CredentialsRefused(Exception):
@@ -90,15 +98,21 @@ class MerchantAdapter(Protocol):
         CredentialsRefused."""
         ...
 
-    async def generate(self, product: Product, credentials: Credentials) -> str:
+    async def generate(
+        self, product: Product, credentials: Credentials, *, refresh: Refresh | None = None
+    ) -> str:
         """The operator's affiliate link for the product. Raises ConnectionExpired or
-        GenerationFailed."""
+        GenerationFailed. `refresh` keeps what the merchant's answer changes in the
+        credentials."""
         ...
 
-    async def check_session(self, credentials: Credentials) -> None:
+    async def check_session(
+        self, credentials: Credentials, *, refresh: Refresh | None = None
+    ) -> None:
         """Check, with one cheap logged-in request, that the merchant connection still
         works. Raises ConnectionExpired (its message tells the operator what to do) or
-        SessionCheckFailed."""
+        SessionCheckFailed. `refresh` keeps what the merchant's answer changes in the
+        credentials."""
         ...
 
 
@@ -125,7 +139,8 @@ def merchant_name(merchant: str) -> str:
 def merchant_http_client(timeout_seconds: float) -> httpx.AsyncClient:
     """The client for calls to merchants with an operator's credentials. It never keeps
     cookies a merchant sets, so one operator's session cannot leak into another's calls;
-    adapters send each operator's cookies themselves."""
+    adapters send each operator's cookies themselves, and keep the ones a merchant sets
+    in that operator's credentials (Refresh)."""
     return httpx.AsyncClient(
         timeout=httpx.Timeout(timeout_seconds),
         cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),

@@ -23,7 +23,7 @@ Tick that ticket's boxes as you go.
 | Backend: portal API, Telegram webhook, `/tick`, job worker, listener | Render web service `affiliate-backend` (free) | Defined in [`render.yaml`](../render.yaml). Sleeps after about 15 minutes without traffic, which stops the listener: see "Listening needs a plan that never sleeps" below. |
 | Portal | Render static site | Built with Vite. Its `/api/*` is rewritten to the backend, so the portal and the API share one origin and the session cookie is first-party. |
 | Database (data, job queue, link cache) | Supabase Postgres (free) | Use the **session pooler** URL. |
-| Timed work: Daraz session checks, resuming interrupted sends, expiry alerts not sent yet, pruning old listener pickups and auto-publish counts | cron-job.org calls `POST /tick` every 6 hours | Authenticated with the `X-Tick-Secret` header. |
+| Timed work: Daraz session checks, resuming interrupted sends, expiry alerts not sent yet, pruning old listener pickups and auto-publish counts | cron-job.org calls `POST /tick` every hour | Authenticated with the `X-Tick-Secret` header. |
 
 Telegram sends updates straight to the backend's URL (`/telegram/webhook`). The Telegram
 login only works on the **portal's** domain, the one registered with @BotFather.
@@ -287,7 +287,7 @@ Create a cron job:
 | URL | `<backend>/tick` |
 | Method | `POST` |
 | Header | `X-Tick-Secret: <TICK_SECRET>` |
-| Schedule | Every 6 hours |
+| Schedule | Every hour |
 | Timeout | The maximum. The first call after a sleep waits for the backend to start. |
 
 Run it once by hand. It should answer `200 {"ok": true}`; a 401 means the secret doesn't

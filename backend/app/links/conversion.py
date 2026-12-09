@@ -23,6 +23,7 @@ from app.jobs import Jobs
 from app.links.merchants import (
     ConnectionExpired,
     Credentials,
+    CredentialsChange,
     GenerationFailed,
     MerchantAdapter,
     Product,
@@ -314,7 +315,9 @@ class _MerchantRun:
             self.waited_seconds += time.monotonic() - waiting_since
             asked_at = datetime.now(UTC)
             try:
-                url = await self.adapter.generate(link.product, credentials)
+                url = await self.adapter.generate(
+                    link.product, credentials, refresh=self._refresh_credentials
+                )
             except (ConnectionExpired, GenerationFailed) as refused:
                 failure: Exception | None = refused
             except Exception as unexpected:
@@ -370,6 +373,19 @@ class _MerchantRun:
                     connected_at,
                     asked_at=asked_at,
                 )
+
+    async def _refresh_credentials(self, change: CredentialsChange) -> None:
+        """Keep what the merchant's answer changed in the credentials, for the run's
+        later links too."""
+        if self._credentials is None:
+            return
+        _, connected_at = self._credentials
+        async with self.converter.sessionmaker() as db:
+            refreshed = await connections.refresh(
+                db, self.converter.vault, self.user_id, self.adapter.id, connected_at, change
+            )
+        if refreshed is not None:
+            self._credentials = refreshed, connected_at
 
     async def _open_credentials(self) -> None:
         try:

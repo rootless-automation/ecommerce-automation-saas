@@ -20,7 +20,7 @@ When one person does both, follow Part A and then Part B.
 | Convert Daraz links into your affiliate links | Works in tests; live conversion waits for ticket 02 to capture Daraz's real link generator request |
 | Publish a draft to your destination channels with Publish / Reject buttons | Works |
 | Edit a waiting draft's post in the master channel and have the edited version published | Works in tests; the live check is master channel ticket 07 |
-| Get one alert in the operator chat when your Daraz connection expires | Works in tests; the live 6-hourly check waits for ticket 02 to capture a real Daraz request for it |
+| Get one alert in the operator chat when your Daraz connection expires | Works in tests; the live hourly check waits for ticket 02 to capture a real Daraz request for it |
 | Forward albums (several photos in one post) and posts with buttons | Works |
 | Connect a Telegram account as your **listener** and choose **listened channels**, so deal posts reach the bot without you forwarding them | Works in tests; the live check on always-on hosting is sprint 2 ticket 10 |
 | Choose an **approval mode** per listened channel and for your own forwards: review each draft, or auto-publish clean ones | Works |
@@ -57,7 +57,7 @@ Copy `backend/.env.example` to `backend/.env` and set:
 | `TELEGRAM_BOT_USERNAME` | The bot's username, without the `@` (e.g. `my_deals_bot`) |
 | `TELEGRAM_WEBHOOK_SECRET` | Any long random string: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `NGROK_AUTHTOKEN` | From the ngrok dashboard → **Your Authtoken** |
-| `TICK_SECRET` | Any long random string, made the same way as the webhook secret. The 6-hourly check (A6) sends it. |
+| `TICK_SECRET` | Any long random string, made the same way as the webhook secret. The hourly check (A6) sends it. |
 | `CREDENTIALS_MASTER_KEY` | Encrypts operators' Daraz cookies and listener accounts: `python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`. Changing it later means operators paste their cookies again and reconnect their listener account. |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Only for listening (B6). Create a Telegram application at <https://my.telegram.org> → **API development tools**, under your own account, and copy its ID and hash. One application serves every operator. Without them, operators can't connect a listener account. |
 
@@ -103,16 +103,16 @@ docker compose exec backend python -m app.cli allowlist --telegram-id <their ID>
 Allowlisting doesn't create the operator account yet: their first portal login does
 (Part B). Until then, the bot ignores them too.
 
-### A6. Schedule the 6-hourly Daraz check
+### A6. Schedule the hourly Daraz check
 
-Every 6 hours the system checks each operator's Daraz connection, so an expired one is
-noticed before a forward needs it. A free [cron-job.org](https://cron-job.org/) job
+Every hour the system checks each operator's Daraz connection. The check keeps the
+Daraz login in use, so it is less likely to end, and an expired one is noticed before a
+forward needs it. A free [cron-job.org](https://cron-job.org/) job
 starts the check by calling the system's `/tick` address.
 
 1. Sign up at cron-job.org and click **Create cronjob**.
 2. **URL:** `<public address>/tick`.
-3. **Execution schedule:** every 6 hours (for example, custom: minute `0`, hours
-   `0,6,12,18`).
+3. **Execution schedule:** every hour (for example, custom: minute `0`, every hour).
 4. Under **Advanced**:
    - **Request method:** `POST`.
    - **Headers:** add `X-Tick-Secret` with the `TICK_SECRET` value from `backend/.env`.
@@ -180,7 +180,7 @@ kept, with nothing shown anywhere. The bot sends you **one alert** in the operat
 - No master channel: set one (steps 1–3).
 - The bot can't post in it: make the bot an admin with **Post messages** again, then
   click **Re-verify** in the card. The system also looks again by itself at each scheduled
-  check (A6: every 6 hours).
+  check (A6: every hour).
 - The card says **Public**: in Telegram, set the channel's type back to **Private**, then
   click **Re-verify**. The system notices a channel made public only when it is
   re-verified, so keep the channel private from the start.
@@ -238,7 +238,7 @@ The cookies are stored encrypted and are never shown again, not even to you.
 
 When Daraz logs you out, the status turns **Expired** and the bot sends you **one alert**
 in the operator chat: "⚠ Your Daraz connection has expired…". The system finds this out
-through its 6-hourly check, or as soon as a forward or **Test connection** runs into it.
+through its hourly check, or as soon as a forward or **Test connection** runs into it.
 Until you paste fresh cookies, Daraz links fail with "connection expired" without asking
 Daraz, and no further alerts come. Log in to `adsense.daraz.com.bd` again and paste fresh
 cookies (steps 2–3): the status becomes **Active**, and a later expiry alerts you again.
