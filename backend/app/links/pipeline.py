@@ -11,6 +11,7 @@ from app.links import telegram
 from app.links.content import FoundLink, Location, LocationKind, find_links, remove
 from app.links.expander import ExpansionError, LinkExpander
 from app.links.merchants import MerchantAdapter
+from app.links.social import is_social_link
 from app.telegram.updates import ForwardedContent, SourceChannel
 
 
@@ -33,6 +34,9 @@ class LinkStatus(StrEnum):
     # A Freebie link (CONTEXT.md): taken out of a post with something to convert; any
     # other post with one is skipped whole, and its links never stored.
     FREEBIE = "freebie"
+    # A Social link (CONTEXT.md): taken out of the post, with its line when no other link
+    # is on it.
+    SOCIAL = "social"
 
 
 @dataclass(frozen=True)
@@ -157,13 +161,18 @@ async def process(
     expander: LinkExpander,
 ) -> ProcessedPost:
     """Find every link in the post and work out what each one is; take out those that
-    point back to the source channel, and the Freebie links of a post with something to
-    convert (`ProcessedPost.skipped_for_freebie_link`). Links are looked at concurrently."""
+    point back to the source channel, the Social links (with their lines when nothing else
+    is linked there), and the Freebie links of a post with something to convert
+    (`ProcessedPost.skipped_for_freebie_link`). Links are looked at concurrently."""
     router = _Router(adapters, expander, content.source_channel)
     classified = await asyncio.gather(*(router.classify(f) for f in find_links(content)))
     links = [link for link in classified if link is not None]
-    taken_out = {LinkStatus.REMOVED, LinkStatus.FREEBIE}
-    removal = remove(content, [link.location for link in links if link.status in taken_out])
+    taken_out = {LinkStatus.REMOVED, LinkStatus.FREEBIE, LinkStatus.SOCIAL}
+    removal = remove(
+        content,
+        [link.location for link in links if link.status in taken_out],
+        whole_lines=[link.location for link in links if link.status == LinkStatus.SOCIAL],
+    )
     return ProcessedPost(
         removal.content,
         [
@@ -211,6 +220,8 @@ class _Router:
             return replace(link, status=LinkStatus.REMOVED)
         if (freebie := self._freebie_adapter(url)) is not None:
             return replace(link, status=LinkStatus.FREEBIE, merchant=freebie.id)
+        if is_social_link(url):
+            return replace(link, status=LinkStatus.SOCIAL)
         if adapter is None:
             return link
         product = adapter.extract(url)
@@ -237,8 +248,12 @@ class _Router:
 
     def _understood(self, url: str) -> bool:
         """The URL says what it is without being fetched: a merchant's page (not a short
-        link), a Freebie link, or a Telegram link."""
-        if telegram.is_telegram_link(url) or self._freebie_adapter(url) is not None:
+        link), a Freebie link, a Social link, or a Telegram link."""
+        if (
+            telegram.is_telegram_link(url)
+            or self._freebie_adapter(url) is not None
+            or is_social_link(url)
+        ):
             return True
         adapter = self._adapter(url)
         return adapter is not None and not adapter.is_short_link(url)

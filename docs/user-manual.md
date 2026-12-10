@@ -28,6 +28,7 @@ When one person does both, follow Part A and then Part B.
 | Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
 | Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
 | Remove **Freebie links** (Daraz's "help me get this for free" share page) from a post that also has a product or Page link, and hold its draft for you; skip a post with nothing else to convert, with a note in the master channel | Works in tests |
+| Remove **Social links** (WhatsApp and YouTube) from every post, with their line when nothing else on it is a link; auto-publishing is not affected | Works in tests |
 
 A draft's post in your master channel shows it exactly as it will be published, with your
 affiliate links in it.
@@ -440,6 +441,7 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 | A review summary starting `Auto-publish limit reached (200/h)` | The hourly limit was reached, so this draft waits for your review. |
 | A review summary starting `Same products as a post from <channel>, …` (or `as your forward`) | A duplicate: a post with the same products arrived within your duplicate window. Publish it or reject it. |
 | `🎁 Skipped a post from <channel>: it has only a Freebie link.` (or `a post you forwarded`), in the master channel | The post links to Daraz's page for sharing someone's freebie task and has no product or Page link to convert, so no draft was made of it. For a public channel the note links to the post. |
+| A review summary with `Removed 2 WhatsApp or YouTube links.` | Links to WhatsApp (`wa.me`, `whatsapp.com`) or YouTube (`youtube.com`, `youtu.be`) were taken out, each with its line when no other link was on that line. A line that also has a product link keeps the product link. This does not hold the draft: in auto mode it publishes as usual. |
 | A review summary with `🎁 Removed 1 Freebie link: check the text around it. Waits for you to publish.` | The post's Freebie link was taken out and its product links kept. The words around the link stay, so read the post before you publish it: edit it in the master channel if a line no longer makes sense. It is never auto-published. |
 | `✏️ Edited by hand: it will be published exactly as it is now.` | Someone edited the post, and the system has the edit (B5). |
 

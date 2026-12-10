@@ -57,7 +57,11 @@ A merchant link that credits the operator for purchases.
 The URL of a merchant's product, or of a page (see **Page link**), with every tracking and affiliate parameter removed, so that it credits nobody.
 
 **Other link**:
-Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops or Telegram invites.
+Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops or Telegram invites, and that is not a **Social link**. It is published as it is.
+
+**Social link**:
+A link to WhatsApp (a chat, group or channel: `wa.me`, `whatsapp.com`) or to YouTube (`youtube.com`, `youtu.be`), in sight or where a short link led. It is taken out of every post, with its line when no other link is on it, and the **Review summary** says so. It does not change whether a draft is a **Clean draft**. The list is fixed, not a setting; Telegram invites are not Social links.
+_Avoid_: Promo link, blocked link, banned link
 
 **Failed link**:
 A merchant link the system could not turn into an affiliate link. The operator can retry it, publish with its clean URL, or reject the draft.
