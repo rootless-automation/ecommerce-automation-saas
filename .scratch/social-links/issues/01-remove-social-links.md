@@ -41,3 +41,11 @@ Seam: webhook and fake listener, real Postgres, as in `tests/test_freebie_links.
 - **Removal:** `content.remove(…, whole_lines=…)`: for a Social link's line, if every link entity on it (URL, link behind text, mention) is being removed, the line goes with one line break (`_line_to_delete`, shared with the blank-line case of `_span_to_delete`); otherwise the link is removed as any other. Several Social links on one line delete it once.
 - **Summary:** `link_summary` adds "Removed N WhatsApp or YouTube link(s)."; `_auto_publish` is unchanged.
 - **Tests:** `tests/test_social_links.py` (21, with the host shapes as parameters).
+
+**2026-12-10 — review follow-ups.** Two reviews (standards, spec) and the burst on `b9aa864`. Done after:
+- **Bug:** a link behind text over two lines lost only its first line, and the second stayed linked to WhatsApp. `content.remove` now deletes every line such a link is on (`_Lines`, lines next to each other merged into one span).
+- A link that stays and reaches into the line from the line above now keeps it (overlap, not only a start on the line).
+- **A post with nothing left** (no text, no media) once its links are taken out is skipped with a note in the master channel, "Skipped … : nothing is left once its links are removed.", as a Freebie-only post is: `pipeline.Skip` (`ONLY_FREEBIE`, `NOTHING_LEFT`) is the one place a skip is decided, `ProcessedPost.skip` replaces `skipped_for_freebie_link`, and `review._skip` sends either note.
+- `LinkResult.unexpanded` (not stored) replaces reading "could not expand" back from the error text.
+- Tests added: the two-line link, the link reaching in, the emptied post, an album caption, a photo whose only caption was a Social link line, and that the Result line doesn't mention removed links.
+- The mixed burst now has a WhatsApp line in one post in ten and a YouTube line in another: 150 posts in 61.1 s, none of those lines or links reached any chat, neither host was fetched; the other figures as before.

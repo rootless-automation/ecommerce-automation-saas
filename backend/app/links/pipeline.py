@@ -3,7 +3,7 @@ out what each one is."""
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, ClassVar, Self
 
@@ -54,6 +54,9 @@ class LinkResult:
     clean_url: str | None = None
     affiliate_url: str | None = None
     error: str | None = None
+    # Expanding it failed. Known while the post is processed (to sort a post with a
+    # Freebie link), not stored.
+    unexpanded: bool = field(default=False, compare=False)
 
     # The keys of to_json(), also the columns of its stored row (app.models.LinkResultRow).
     FIELDS: ClassVar[tuple[str, ...]] = (
@@ -103,9 +106,7 @@ class LinkResult:
     @property
     def may_hide_a_product(self) -> bool:
         """A merchant's short link that could not be expanded: where it leads is unknown."""
-        return self.status == LinkStatus.UNRESOLVED and (self.error or "").startswith(
-            _COULD_NOT_EXPAND
-        )
+        return self.status == LinkStatus.UNRESOLVED and self.unexpanded
 
     @property
     def published_url(self) -> str | None:
@@ -116,10 +117,21 @@ class LinkResult:
         return self.affiliate_url or self.clean_url
 
 
-_COULD_NOT_EXPAND = "could not expand"
 _PRODUCT_STATUSES = frozenset(
     {LinkStatus.PENDING, LinkStatus.CONVERTED, LinkStatus.CACHED, LinkStatus.FAILED}
 )
+
+
+class Skip(StrEnum):
+    """Why a post is skipped whole: no draft is made of it, and nothing remembered."""
+
+    # A Freebie link, and nothing else to convert (CONTEXT.md).
+    ONLY_FREEBIE = "only_freebie"
+    # No text or media left once its links were taken out.
+    NOTHING_LEFT = "nothing_left"
+
+
+_TAKEN_OUT = frozenset({LinkStatus.REMOVED, LinkStatus.FREEBIE, LinkStatus.SOCIAL})
 
 
 @dataclass(frozen=True)
@@ -140,13 +152,23 @@ class ProcessedPost:
         )
 
     @property
-    def skipped_for_freebie_link(self) -> bool:
-        """A Freebie link and no product or Page link of an enabled merchant, nor a short
-        link of one that could not be expanded (it may lead to a product): the post is
-        skipped whole. Otherwise its Freebie links were taken out."""
-        return self.freebie_link is not None and not any(
+    def skip(self) -> Skip | None:
+        """Why the post is skipped whole, if it is. With a Freebie link and no product or
+        Page link of an enabled merchant, nor a short link of one that could not be
+        expanded (it may lead to a product), there is nothing to publish; otherwise its
+        Freebie links were taken out. A post emptied by taking out its links (a WhatsApp
+        line and nothing else, say) can't be sent at all."""
+        if self.freebie_link is not None and not any(
             link.is_product or link.may_hide_a_product for link in self.links
-        )
+        ):
+            return Skip.ONLY_FREEBIE
+        if (
+            not (self.content.text or "").strip()
+            and not self.content.media
+            and any(link.status in _TAKEN_OUT for link in self.links)
+        ):
+            return Skip.NOTHING_LEFT
+        return None
 
 
 def _absolute(url: str) -> str:
@@ -163,21 +185,20 @@ async def process(
     """Find every link in the post and work out what each one is; take out those that
     point back to the source channel, the Social links (with their lines when nothing else
     is linked there), and the Freebie links of a post with something to convert
-    (`ProcessedPost.skipped_for_freebie_link`). Links are looked at concurrently."""
+    (`ProcessedPost.skip`). Links are looked at concurrently."""
     router = _Router(adapters, expander, content.source_channel)
     classified = await asyncio.gather(*(router.classify(f) for f in find_links(content)))
     links = [link for link in classified if link is not None]
-    taken_out = {LinkStatus.REMOVED, LinkStatus.FREEBIE, LinkStatus.SOCIAL}
     removal = remove(
         content,
-        [link.location for link in links if link.status in taken_out],
+        [link.location for link in links if link.status in _TAKEN_OUT],
         whole_lines=[link.location for link in links if link.status == LinkStatus.SOCIAL],
     )
     return ProcessedPost(
         removal.content,
         [
             link
-            if link.status in taken_out
+            if link.status in _TAKEN_OUT
             else replace(link, location=removal.relocate(link.location))
             for link in links
         ],
@@ -206,12 +227,13 @@ class _Router:
                 resolved = await self.expander.expand(url, arrived=self._understood)
             except ExpansionError as error:
                 if adapter is None:
-                    return replace(link, error=f"{_COULD_NOT_EXPAND}: {error}")
+                    return replace(link, error=f"could not expand: {error}", unexpanded=True)
                 return replace(
                     link,
                     status=LinkStatus.UNRESOLVED,
                     merchant=adapter.id,
-                    error=f"{_COULD_NOT_EXPAND}: {error}",
+                    error=f"could not expand: {error}",
+                    unexpanded=True,
                 )
             if resolved != url:
                 link = replace(link, resolved_url=resolved)

@@ -19,6 +19,7 @@ from app.config import Settings
 from app.jobs import Jobs, tasks
 from app.links.conversion import Converter
 from app.links.drafts import (
+    SkippedPost,
     converted_content,
     has_failed_links,
     has_removed_freebie_links,
@@ -27,6 +28,7 @@ from app.links.drafts import (
     retry_failed_links,
 )
 from app.links.merchants import MerchantAdapter, enabled_adapters
+from app.links.pipeline import Skip
 from app.links.summary import link_summary
 from app.log import log_context
 from app.models import Draft, ListenedChannel
@@ -60,7 +62,10 @@ FAILED_SUMMARY = (
     "Retry, or publish anyway: failed links go out with their clean URLs, which earn nothing."
 )
 HAND_EDITED = "✏️ Edited by hand: it will be published exactly as it is now."
-FREEBIE_SKIPPED = "🎁 Skipped {post}: it has only a Freebie link."
+SKIPPED = {
+    Skip.ONLY_FREEBIE: "🎁 Skipped {post}: it has only a Freebie link.",
+    Skip.NOTHING_LEFT: "Skipped {post}: nothing is left once its links are removed.",
+}
 
 
 def _button(text: str, action: str, draft_id: uuid.UUID) -> dict[str, str]:
@@ -113,9 +118,9 @@ async def send_preview_job(
     context: procrastinate.JobContext, draft_id: str, turn_waits: int = 0
 ) -> None:
     """Convert a draft's links and show it for review: its preview and summary the first
-    time, or both updated after a retry. A post whose only link worth anything is a
-    Freebie link is skipped instead: its draft is deleted, with a note in the master
-    channel.
+    time, or both updated after a retry. A post with nothing to publish (only a Freebie
+    link, or nothing left once its links are taken out) is skipped instead: its draft is
+    deleted, with a note in the master channel.
 
     What it sends to the master channel keeps to Telegram's limits, as deliveries do.
     When the channel's turn is far off, the turn is booked, and the job lets go of its
@@ -138,16 +143,14 @@ async def send_preview_job(
     with log_context(draft_id=draft_id):
         try:
             # Before anything is shown: a skipped post shows nothing but its note.
-            freebie_link = await process_links(
+            skipped = await process_links(
                 sessionmaker,
                 uuid.UUID(draft_id),
                 adapters=adapters,
                 expander=dependencies["link_expander"],
             )
-            if freebie_link is not None:
-                await _skip_for_freebie_link(
-                    sessionmaker, telegram, limiter, uuid.UUID(draft_id), freebie_link
-                )
+            if skipped is not None:
+                await _skip(sessionmaker, telegram, limiter, uuid.UUID(draft_id), skipped)
                 return
             if not await _acknowledge(
                 sessionmaker,
@@ -177,18 +180,18 @@ async def send_preview_job(
             )
 
 
-async def _skip_for_freebie_link(
+async def _skip(
     sessionmaker: async_sessionmaker[AsyncSession],
     telegram: TelegramClient,
     limiter: SendRateLimiter,
     draft_id: uuid.UUID,
-    freebie_link: str,
+    skipped: SkippedPost,
 ) -> None:
-    """Skip a post whose only link worth anything is a Freebie link (CONTEXT.md): its
-    draft is deleted with nothing shown of it but a note in the master channel saying a
-    post was skipped and from where, never with the Freebie link. The note is sent first,
-    so that a job stopped in between sends it again and never not at all. Without a usable
-    master channel it is dropped: a skipped post is not held."""
+    """Skip a post with nothing to publish (`pipeline.Skip`): its draft is deleted with
+    nothing shown of it but a note in the master channel saying a post was skipped, from
+    where and why, never with a Freebie link. The note is sent first, so that a job
+    stopped in between sends it again and never not at all. Without a usable master
+    channel it is dropped: a skipped post is not held."""
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id, with_for_update=True)
         if (
@@ -202,7 +205,8 @@ async def _skip_for_freebie_link(
             operator_id=draft.user_id,
             listened_channel_id=draft.listened_channel_id,
             source_chat_id=source.chat_id if source else None,
-            link=freebie_link,
+            reason=skipped.reason.value,
+            link=skipped.freebie_link,
         ):
             if draft.review_chat_id is not None and draft.ack_message_id is not None:
                 # Only a draft acknowledged before links were processed first has one.
@@ -210,27 +214,28 @@ async def _skip_for_freebie_link(
                     await telegram.delete_message(draft.review_chat_id, draft.ack_message_id)
             chat_id = await _review_chat(db, draft)
             if chat_id is None:
-                logger.info("no usable master channel: Freebie link note dropped")
+                logger.info("no usable master channel: skip note dropped")
             else:
-                await _send_freebie_note(db, telegram, limiter, draft, chat_id, source)
+                await _send_skip_note(db, telegram, limiter, draft, chat_id, source, skipped)
             await db.delete(draft)
             await db.commit()
-            logger.info("post skipped: it has only a Freebie link")
+            logger.info("post skipped")
 
 
-async def _send_freebie_note(
+async def _send_skip_note(
     db: AsyncSession,
     telegram: TelegramClient,
     limiter: SendRateLimiter,
     draft: Draft,
     chat_id: int,
     source: SourceChannel | None,
+    skipped: SkippedPost,
 ) -> None:
     """The note for a skipped post, in its turn in the master channel. A channel that
     refuses it because the bot can't post there is recorded so, and the note dropped."""
     title = await _listened_title(db, draft)
     post = f"a post from {title}" if title else "a post you forwarded"
-    text = FREEBIE_SKIPPED.format(post=post)
+    text = SKIPPED[skipped.reason].format(post=post)
     if source is not None and source.post_link is not None:
         text += f"\n{source.post_link}"
     await take_turn(limiter, chat_id, key=f"{draft.id}:skipped")
@@ -241,7 +246,7 @@ async def _send_freebie_note(
             db, draft.user_id, draft.operator_chat_id, chat_id, error
         ):
             raise
-        logger.info("master channel refused the Freebie link note: %s", error.description)
+        logger.info("master channel refused the skip note: %s", error.description)
 
 
 async def _review_chat(db: AsyncSession, draft: Draft) -> int | None:

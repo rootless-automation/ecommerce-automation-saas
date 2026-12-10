@@ -2,20 +2,29 @@
 WhatsApp or YouTube is taken out of every post, with its line when no other link is on
 it. It does not stop a draft from auto-publishing."""
 
+import asyncio
 from typing import Any
 
 import pytest
 
+from app.config import Settings
 from tests.conftest import OPERATOR_TELEGRAM_ID, LogIn, RunJobs, Webhook, master_channel_of
 from tests.fake_daraz import FakeDaraz
 from tests.fake_mtproto import FakeMtproto, FakePost
 from tests.fake_telegram import FakeTelegram, SentRequest
 from tests.fake_web import FakeWeb
-from tests.test_auto_publish import DESTINATIONS, auto_listening
+from tests.test_auto_publish import DESTINATIONS, auto_listening, results
 from tests.test_listened_posts import DEALS_BD, deliver
-from tests.updates import entity, forwarded_post
+from tests.updates import entity, forwarded_album, forwarded_post
 
 pytestmark = pytest.mark.settings(telegram_bot_username="helper_test_bot")
+ALBUM_QUIET = 0.3
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    return settings.model_copy(update={"album_quiet_seconds": ALBUM_QUIET})
+
 
 MASTER = master_channel_of(OPERATOR_TELEGRAM_ID)
 # A product without tracking: without a Daraz connection it fails, and is published as it is.
@@ -253,3 +262,94 @@ async def test_a_draft_without_its_social_links_still_auto_publishes(
     assert len(published) == len(DESTINATIONS)
     assert all(WHATSAPP not in p["text"] and "Join our" not in p["text"] for p in published)
     assert fake_telegram.review_summaries() == []
+    # The result line says what went out, not what was removed.
+    assert results(fake_telegram)
+    assert all("WhatsApp" not in line for line in results(fake_telegram))
+
+
+async def test_a_social_link_behind_text_over_two_lines_takes_both(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    text = f"Deal: {FAN}\nJoin our\nWhatsApp group\nThanks"
+    entities = [
+        *urls(text, FAN),
+        entity("text_link", text, "Join our\nWhatsApp group", url=WHATSAPP),
+    ]
+
+    preview, _ = await forward(send_update, run_jobs, fake_telegram, text, entities)
+
+    expected = f"Deal: {FAN}\nThanks"
+    assert preview["text"] == expected
+    assert preview["entities"] == [entity("url", expected, FAN)]
+
+
+async def test_a_link_that_stays_reaching_into_the_line_keeps_it(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    text = f"Grab the fan\nhere now, or {YOUTUBE}"
+    entities = [
+        entity("text_link", text, "fan\nhere now", url=FAN),
+        *urls(text, YOUTUBE),
+    ]
+
+    preview, _ = await forward(send_update, run_jobs, fake_telegram, text, entities)
+
+    # Only the YouTube link goes: the product link behind text reaches into its line.
+    expected = "Grab the fan\nhere now, or"
+    assert preview["text"] == expected
+    assert preview["entities"] == [entity("text_link", expected, "fan\nhere now", url=FAN)]
+
+
+async def test_a_post_with_nothing_left_once_its_social_links_are_removed_is_skipped(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    text = f"Join our WhatsApp group: {WHATSAPP}"
+
+    await send_update(
+        forwarded_post(OPERATOR_TELEGRAM_ID, text=text, entities=urls(text, WHATSAPP))
+    )
+    await run_jobs()
+
+    assert fake_telegram.review_summaries() == []
+    assert [p["text"] for p in fake_telegram.posts("sendMessage") if p["chat_id"] == MASTER] == [
+        "Skipped a post you forwarded: nothing is left once its links are removed."
+    ]
+
+
+async def test_an_album_caption_loses_its_social_link_lines(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    caption = f"Fan deal {FAN}\nSubscribe: {YOUTUBE}"
+    for update in forwarded_album(
+        OPERATOR_TELEGRAM_ID,
+        ["p1", "p2"],
+        captions={0: caption},
+        caption_entities={0: urls(caption, FAN, YOUTUBE)},
+    ):
+        await send_update(update)
+    await asyncio.sleep(ALBUM_QUIET * 1.5)
+    await run_jobs()
+
+    [album] = [p for p in fake_telegram.posts("sendMediaGroup") if p["chat_id"] == MASTER]
+    assert album["media"][0]["caption"] == f"Fan deal {FAN}"
+    [summary] = fake_telegram.review_summaries()
+    assert "Removed 1 WhatsApp or YouTube link." in lines(summary)
+
+
+async def test_a_post_with_media_keeps_it_when_its_only_text_was_a_social_link_line(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    caption = f"Subscribe: {YOUTUBE}"
+    await send_update(
+        forwarded_post(
+            OPERATOR_TELEGRAM_ID,
+            photo_file_ids=["p1"],
+            caption=caption,
+            caption_entities=urls(caption, YOUTUBE),
+        )
+    )
+    await run_jobs()
+
+    [photo] = [p for p in fake_telegram.posts("sendPhoto") if p["chat_id"] == MASTER]
+    assert not photo.get("caption")
+    assert len(fake_telegram.review_summaries()) == 1

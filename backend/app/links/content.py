@@ -173,28 +173,47 @@ class Removal:
 _LINK_ENTITIES = frozenset({"url", "text_link", "mention"})
 
 
+@dataclass(frozen=True)
+class _Lines:
+    """Whole lines of the text to delete: from `start` to `end`, before its line break."""
+
+    start: int
+    end: int
+
+    def holds(self, offset: int) -> bool:
+        return self.start <= offset < self.end
+
+
 def _lines_to_delete(
     content: ForwardedContent,
     text: _Text,
     locations: Collection[Location],
     whole_lines: Collection[Location],
-) -> list[tuple[int, int]]:
-    """The lines (start, end before the line break) holding a link of `whole_lines` and no
-    link that stays: none but links being removed (`locations`)."""
+) -> list[_Lines]:
+    """The lines a link of `whole_lines` is on (all of them, for a link behind text over
+    several), when no link that stays reaches into them: only links being removed
+    (`locations`). Lines next to each other are one span."""
     removed = {(loc.offset, loc.length) for loc in locations if loc.kind != LocationKind.BUTTON}
-    lines = set()
+    found = []
     for loc in whole_lines:
         if loc.kind == LocationKind.BUTTON:
             continue
         start, end = text.line_bounds(loc.offset, loc.offset + loc.length)
         if not any(
             e.get("type") in _LINK_ENTITIES
-            and start <= e["offset"] < end
+            and e["offset"] < end
+            and e["offset"] + e["length"] > start
             and (e["offset"], e["length"]) not in removed
             for e in content.entities
         ):
-            lines.add((start, end))
-    return sorted(lines)
+            found.append(_Lines(start, end))
+    merged: list[_Lines] = []
+    for lines in sorted(found, key=lambda lines: lines.start):
+        if merged and lines.start <= merged[-1].end + 1:
+            merged[-1] = _Lines(merged[-1].start, max(merged[-1].end, lines.end))
+        else:
+            merged.append(lines)
+    return merged
 
 
 def remove(
@@ -206,41 +225,37 @@ def remove(
     """Take links out of the post. A URL or mention shown in the text is deleted with the
     spacing it leaves behind; a link behind text loses its link but keeps its text; a
     button is dropped. A link also in `whole_lines` takes its whole line with it, text
-    and all, when no link that stays is on that line. The remaining entities are moved
-    to match."""
+    and all (every line, for a link behind text over several), when no link that stays
+    is on that line. The remaining entities are moved to match."""
     text = _Text(content.text or "")
     lines = _lines_to_delete(content, text, locations, whole_lines)
-    in_a_line = {
+    # Links on lines deleted whole go with their lines.
+    one_by_one = [
         loc
         for loc in locations
-        if loc.kind != LocationKind.BUTTON
-        and any(start <= loc.offset < end for start, end in lines)
-    }
-    unlink = {
-        (loc.offset, loc.length)
-        for loc in locations
-        if loc.kind == LocationKind.TEXT_LINK and loc not in in_a_line
-    }
+        if loc.kind == LocationKind.BUTTON or not any(ls.holds(loc.offset) for ls in lines)
+    ]
+    unlink = {(loc.offset, loc.length) for loc in one_by_one if loc.kind == LocationKind.TEXT_LINK}
     entities = [
         e
         for e in content.entities
         if not (e.get("type") == "text_link" and (e["offset"], e["length"]) in unlink)
     ]
     deletions: list[_Deletion] = []
-    # A line to delete is one span, its first link standing for it.
-    spans = [(start, True) for start, _ in lines] + [
-        (loc.offset, False)
-        for loc in locations
-        if loc.kind in (LocationKind.TEXT, LocationKind.MENTION) and loc not in in_a_line
+    spans: list[_Lines | Location] = [
+        *lines,
+        *(loc for loc in one_by_one if loc.kind in (LocationKind.TEXT, LocationKind.MENTION)),
     ]
-    by_offset = {loc.offset: loc for loc in locations if loc.kind != LocationKind.BUTTON}
     # From the end backwards, so the next span's offsets are still those of the original.
-    for offset, whole_line in sorted(spans, reverse=True):
-        if whole_line:
-            deletion = _line_to_delete(text, offset, offset)
+    for span in sorted(
+        spans,
+        key=lambda span: span.start if isinstance(span, _Lines) else span.offset,
+        reverse=True,
+    ):
+        if isinstance(span, _Lines):
+            deletion = _line_to_delete(text, span.start, span.end)
         else:
-            loc = by_offset[offset]
-            deletion = _span_to_delete(text, loc.offset, loc.offset + loc.length)
+            deletion = _span_to_delete(text, span.offset, span.offset + span.length)
         text.delete(deletion.start, deletion.end)
         deletions.append(deletion)
         moved = []

@@ -254,9 +254,10 @@ async def test_a_campaign_burst_gets_through_whole_and_within_telegrams_limits(
     assert published_per_minute >= PUBLISHING_FLOOR
 
 
-# The mixed burst (`.scratch/freebie-links/` tickets 01, 03 and 04): of every ten posts,
-# one has a product and a Freebie link in sight, one a product and a Freebie link behind a
-# short link, one only a Page link, and one only a Freebie link.
+# The mixed burst (`.scratch/freebie-links/` tickets 01, 03 and 04, `.scratch/social-links/`
+# ticket 01): of every ten posts, one has a product and a Freebie link in sight, one a
+# product and a Freebie link behind a short link, one only a Page link, one only a Freebie
+# link, and two a product with a WhatsApp or a YouTube line.
 _ROUTER = "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router"
 FREEBIE = (
     f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-share"
@@ -264,6 +265,13 @@ FREEBIE = (
 )
 PAGES = 3
 FREEBIE_IN_SIGHT, FREEBIE_BEHIND_A_SHORT_LINK, PAGE_ONLY, FREEBIE_ONLY = 3, 6, 8, 9
+WHATSAPP_LINE, YOUTUBE_LINE = 1, 2
+
+
+def social_line(n: int) -> str:
+    if n % 10 == WHATSAPP_LINE:
+        return f"📢 Join our WhatsApp: https://chat.whatsapp.com/Src{n}"
+    return f"▶️ Watch the review: https://youtu.be/v{n}"
 
 
 def freebie_short_link(n: int) -> str:
@@ -298,6 +306,13 @@ def mixed_post(n: int) -> tuple[FakePost, ...]:
         )
     if kind == PAGE_ONLY:
         return _text_post(n, f"Sale {n}:", page(n))
+    if kind in (WHATSAPP_LINE, YOUTUBE_LINE):
+        [post] = burst_post(n)
+        line = social_line(n)
+        url = line[line.index("https://") :]
+        text = f"{post.text}\n{line}"
+        link = {"type": "url", "offset": len(text) - len(url), "length": len(url)}
+        return (FakePost(post.message_id, text=text, entities=[*post.entities, link]),)
     return burst_post(n)
 
 
@@ -398,12 +413,14 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     assert per_destination == dict.fromkeys(DESTINATIONS, len(products) + page_posts)
     sent = Counter((r.payload["chat_id"], _caption(r.payload)) for r in to_destinations)
     assert max(sent.values()) == 1
-    # No Freebie link went anywhere, nor its short link, nor the text of a skipped post;
-    # and no word in the operator chat.
-    everything_sent = json.dumps([r.payload for r in fake_telegram.requests])
+    # No Freebie link went anywhere, nor its short link, nor the text of a skipped post,
+    # nor a WhatsApp or YouTube line; and no word in the operator chat.
+    everything_sent = json.dumps([r.payload for r in fake_telegram.requests], ensure_ascii=False)
     assert "slash-share" not in everything_sent
     assert "s.fb" not in everything_sent
     assert "help me claim" not in everything_sent
+    for forbidden in ("whatsapp.com", "youtu.be", "Join our WhatsApp", "Watch the review"):
+        assert forbidden not in everything_sent
     assert not [
         r for r in fake_telegram.requests if r.payload.get("chat_id") == OPERATOR_TELEGRAM_ID
     ]
@@ -417,7 +434,8 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
         [product(n) for n in products | held_products]
         + [page(n, tracking=False) for n in range(PAGES)]
     )
-    # Only the short links were fetched: a Freebie link is known without opening it.
+    # Only the short links were fetched: a Freebie or Social link is known without
+    # opening it.
     assert sorted(fake_web.requested) == sorted(
         freebie_short_link(n) for n in range(POSTS) if n % 10 == FREEBIE_BEHIND_A_SHORT_LINK
     )
@@ -425,5 +443,6 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     print(
         f"\nmixed burst: {POSTS} posts in {elapsed:.1f} s; {with_freebie} held with a "
         f"Freebie link removed, {freebie_only} skipped, {page_posts} Page link posts and "
-        f"{len(products)} products published, {duplicates} Duplicates held"
+        f"{len(products)} products published ({kinds[WHATSAPP_LINE] + kinds[YOUTUBE_LINE]} "
+        f"posts with a WhatsApp or YouTube line), {duplicates} Duplicates held"
     )
