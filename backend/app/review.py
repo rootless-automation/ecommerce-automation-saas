@@ -19,13 +19,16 @@ from app.config import Settings
 from app.jobs import Jobs, tasks
 from app.links.conversion import Converter
 from app.links.drafts import (
+    SkippedPost,
     converted_content,
     has_failed_links,
+    has_removed_freebie_links,
     link_results,
     process_links,
     retry_failed_links,
 )
 from app.links.merchants import MerchantAdapter, enabled_adapters
+from app.links.pipeline import Skip
 from app.links.summary import link_summary
 from app.log import log_context
 from app.models import Draft, ListenedChannel
@@ -38,7 +41,13 @@ from app.telegram.rate_limit import (
     pause_within_a_turn,
     take_turn,
 )
-from app.telegram.updates import ButtonPress, EditedPost, ForwardedContent, forwarded_content
+from app.telegram.updates import (
+    ButtonPress,
+    EditedPost,
+    ForwardedContent,
+    SourceChannel,
+    forwarded_content,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +62,10 @@ FAILED_SUMMARY = (
     "Retry, or publish anyway: failed links go out with their clean URLs, which earn nothing."
 )
 HAND_EDITED = "✏️ Edited by hand: it will be published exactly as it is now."
-FREEBIE_SKIPPED = "Skipped: this post has a Freebie link."
+SKIPPED = {
+    Skip.ONLY_FREEBIE: "🎁 Skipped {post}: it has only a Freebie link.",
+    Skip.NOTHING_LEFT: "Skipped {post}: nothing is left once its links are removed.",
+}
 
 
 def _button(text: str, action: str, draft_id: uuid.UUID) -> dict[str, str]:
@@ -103,16 +115,12 @@ async def send_summary(
 # Retries follow the jobs' shared policy (app.jobs.TransientErrorRetry).
 @tasks.task(name="send_preview", pass_context=True)
 async def send_preview_job(
-    context: procrastinate.JobContext,
-    draft_id: str,
-    turn_waits: int = 0,
-    forwarded_message_id: int | None = None,
+    context: procrastinate.JobContext, draft_id: str, turn_waits: int = 0
 ) -> None:
     """Convert a draft's links and show it for review: its preview and summary the first
-    time, or both updated after a retry. A post with a Freebie link is skipped instead:
-    its draft is deleted, and the operator who forwarded it by hand is told, in a reply
-    to the forward (`forwarded_message_id`, the forward's ID in the operator chat) when
-    that is known.
+    time, or both updated after a retry. A post with nothing to publish (only a Freebie
+    link, or nothing left once its links are taken out) is skipped instead: its draft is
+    deleted, with a note in the master channel.
 
     What it sends to the master channel keeps to Telegram's limits, as deliveries do.
     When the channel's turn is far off, the turn is booked, and the job lets go of its
@@ -134,17 +142,15 @@ async def send_preview_job(
     )
     with log_context(draft_id=draft_id):
         try:
-            # Before anything is shown: a post with a Freebie link is never shown at all.
-            freebie_link = await process_links(
+            # Before anything is shown: a skipped post shows nothing but its note.
+            skipped = await process_links(
                 sessionmaker,
                 uuid.UUID(draft_id),
                 adapters=adapters,
                 expander=dependencies["link_expander"],
             )
-            if freebie_link is not None:
-                await _skip_for_freebie_link(
-                    sessionmaker, telegram, uuid.UUID(draft_id), freebie_link, forwarded_message_id
-                )
+            if skipped is not None:
+                await _skip(sessionmaker, telegram, limiter, uuid.UUID(draft_id), skipped)
                 return
             if not await _acknowledge(
                 sessionmaker,
@@ -174,17 +180,18 @@ async def send_preview_job(
             )
 
 
-async def _skip_for_freebie_link(
+async def _skip(
     sessionmaker: async_sessionmaker[AsyncSession],
     telegram: TelegramClient,
+    limiter: SendRateLimiter,
     draft_id: uuid.UUID,
-    freebie_link: str,
-    forwarded_message_id: int | None,
+    skipped: SkippedPost,
 ) -> None:
-    """Skip a post with a Freebie link (CONTEXT.md): its draft is deleted with nothing
-    shown of it. The operator who forwarded it by hand is told first, in the operator
-    chat, so that a job stopped in between tells them again and never not at all; a
-    listened post is skipped without a word."""
+    """Skip a post with nothing to publish (`pipeline.Skip`): its draft is deleted with
+    nothing shown of it but a note in the master channel saying a post was skipped, from
+    where and why, never with a Freebie link. The note is sent first, so that a job
+    stopped in between sends it again and never not at all. Without a usable master
+    channel it is dropped: a skipped post is not held."""
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id, with_for_update=True)
         if (
@@ -198,21 +205,65 @@ async def _skip_for_freebie_link(
             operator_id=draft.user_id,
             listened_channel_id=draft.listened_channel_id,
             source_chat_id=source.chat_id if source else None,
-            link=freebie_link,
+            reason=skipped.reason.value,
+            link=skipped.freebie_link,
         ):
             if draft.review_chat_id is not None and draft.ack_message_id is not None:
                 # Only a draft acknowledged before links were processed first has one.
                 with telegram_tasks.permanent_errors_ignored("acknowledgement not deleted"):
                     await telegram.delete_message(draft.review_chat_id, draft.ack_message_id)
-            if draft.listened_channel_id is None:
-                # A permanent refusal (the operator blocked the bot) would refuse again.
-                with telegram_tasks.permanent_errors_ignored("Freebie link note not sent"):
-                    await telegram.send_message(
-                        draft.operator_chat_id, FREEBIE_SKIPPED, reply_to=forwarded_message_id
-                    )
+            chat_id = await _review_chat(db, draft)
+            if chat_id is None:
+                logger.info("no usable master channel: skip note dropped")
+            else:
+                await _send_skip_note(db, telegram, limiter, draft, chat_id, source, skipped)
             await db.delete(draft)
             await db.commit()
-            logger.info("post skipped: it has a Freebie link")
+            logger.info("post skipped")
+
+
+async def _send_skip_note(
+    db: AsyncSession,
+    telegram: TelegramClient,
+    limiter: SendRateLimiter,
+    draft: Draft,
+    chat_id: int,
+    source: SourceChannel | None,
+    skipped: SkippedPost,
+) -> None:
+    """The note for a skipped post, in its turn in the master channel. A channel that
+    refuses it because the bot can't post there is recorded so, and the note dropped."""
+    title = await _listened_title(db, draft)
+    post = f"a post from {title}" if title else "a post you forwarded"
+    text = SKIPPED[skipped.reason].format(post=post)
+    if source is not None and source.post_link is not None:
+        text += f"\n{source.post_link}"
+    await take_turn(limiter, chat_id, key=f"{draft.id}:skipped")
+    try:
+        await telegram.send_message(chat_id, text, link_preview=False)
+    except TelegramError as error:
+        if not await _master_channel_refused(
+            db, draft.user_id, draft.operator_chat_id, chat_id, error
+        ):
+            raise
+        logger.info("master channel refused the skip note: %s", error.description)
+
+
+async def _review_chat(db: AsyncSession, draft: Draft) -> int | None:
+    """Where the draft is reviewed: the chat it is in already, or the operator's usable
+    master channel (None without one)."""
+    return draft.review_chat_id or await master_channel.usable_chat_id(db, draft.user_id)
+
+
+async def _master_channel_refused(
+    db: AsyncSession, user_id: uuid.UUID, operator_chat_id: int, chat_id: int, error: TelegramError
+) -> bool:
+    """Whether the operator's master channel refused a message because the bot can't post
+    there (recorded so; the caller commits). False for the operator chat and for any
+    other refusal, which the caller raises."""
+    return chat_id != operator_chat_id and await master_channel.record_refusal(
+        db, user_id, chat_id, error
+    )
 
 
 async def resume_converting(
@@ -271,7 +322,7 @@ async def _acknowledge(
                     draft.review_chat_id, draft.summary_message_id, CONVERTING
                 )
         elif not draft.preview_message_ids and draft.ack_message_id is None:
-            chat_id = draft.review_chat_id or await master_channel.usable_chat_id(db, draft.user_id)
+            chat_id = await _review_chat(db, draft)
             if chat_id is None or quiet or await _many_converting(db, draft.user_id, quiet_above):
                 return True
             try:
@@ -284,8 +335,8 @@ async def _acknowledge(
             try:
                 sent = await telegram.send_message(chat_id, CONVERTING)
             except TelegramError as error:
-                if chat_id == draft.operator_chat_id or not await master_channel.record_refusal(
-                    db, draft.user_id, chat_id, error
+                if not await _master_channel_refused(
+                    db, draft.user_id, draft.operator_chat_id, chat_id, error
                 ):
                     raise
                 logger.info("master channel refused the acknowledgement: %s", error.description)
@@ -349,8 +400,8 @@ async def _show_for_review(
                 )
             except TelegramError as error:
                 await session.rollback()
-                if chat_id == operator_chat_id or not await master_channel.record_refusal(
-                    session, user_id, chat_id, error
+                if not await _master_channel_refused(
+                    session, user_id, operator_chat_id, chat_id, error
                 ):
                     raise
                 held = await session.get(Draft, draft_id, with_for_update=True)
@@ -397,7 +448,14 @@ async def _show(
     content = converted_content(draft, links)
     failed = has_failed_links(links)
     if await _auto_publish(
-        session, telegram, jobs, draft, content, failed=failed, limit_window=limit_window
+        session,
+        telegram,
+        jobs,
+        draft,
+        content,
+        failed=failed,
+        freebie_removed=has_removed_freebie_links(links),
+        limit_window=limit_window,
     ):
         return
     # Again: going to review after all may have rolled back the chat chosen just now.
@@ -455,17 +513,19 @@ async def _auto_publish(
     content: ForwardedContent,
     *,
     failed: bool,
+    freebie_removed: bool,
     limit_window: timedelta,
 ) -> bool:
     """Publish a draft at once, with no preview or review, if it is in auto mode and
-    clean: no failed links, within Telegram's limits, and not a Duplicate (its note says
-    of what); and under the operator's
+    clean: no failed links, within Telegram's limits, not a Duplicate (its note says
+    of what), and no Freebie link taken out (its summary line says so); and under the operator's
     auto-publish limit (over it, the draft is Manual, with a note). Only before it was
     ever shown (a draft retried from review stays in review). False when it goes to
     review."""
     if (
         draft.approval_mode != ApprovalMode.AUTO_WHEN_CLEAN
         or failed
+        or freebie_removed
         or not drafts.fits_telegram(content)
         or draft.duplicate
         or draft.preview_message_ids

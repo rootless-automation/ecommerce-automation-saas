@@ -3,6 +3,7 @@
 import logging
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,20 +22,29 @@ from app.telegram.updates import ForwardedContent
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class SkippedPost:
+    """A post skipped whole, and its Freebie link (as expanded), when it has one."""
+
+    reason: pipeline.Skip
+    freebie_link: str | None
+
+
 async def process_links(
     sessionmaker: async_sessionmaker[AsyncSession],
     draft_id: uuid.UUID,
     *,
     adapters: Sequence[MerchantAdapter],
     expander: LinkExpander,
-) -> str | None:
+) -> SkippedPost | None:
     """Process the links of a draft waiting for its preview, unless that is done already.
     Its products are then known: they are remembered, and a listened post with the same
     ones as a post from within their duplicate window is marked a Duplicate (app.duplicates).
     Expanding links takes network calls, so no row lock is held meanwhile.
 
-    For a post with a Freebie link, nothing is stored or remembered: the link is
-    returned (as expanded), and the caller skips the post."""
+    For a post to skip whole (`ProcessedPost.skip`), nothing is stored or remembered: why
+    is returned, and the caller skips the post. A Freebie link beside a product or Page
+    link was taken out, and is stored as such."""
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id)
         if draft is None or draft.status != DraftStatus.CONVERTING:
@@ -43,8 +53,8 @@ async def process_links(
             return None
         forwarded = ForwardedContent.from_json(draft.forwarded_content)
     processed = await pipeline.process(forwarded, adapters=adapters, expander=expander)
-    if processed.freebie_link is not None:
-        return processed.freebie_link
+    if (skip := processed.skip) is not None:
+        return SkippedPost(skip, processed.freebie_link)
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id, with_for_update=True)
         if draft is None or draft.status != DraftStatus.CONVERTING:
@@ -88,6 +98,11 @@ def converted_content(draft: Draft, links: list[LinkResult]) -> ForwardedContent
 
 def has_failed_links(links: list[LinkResult]) -> bool:
     return any(link.status == LinkStatus.FAILED for link in links)
+
+
+def has_removed_freebie_links(links: list[LinkResult]) -> bool:
+    """Freebie links were taken out of the post: the draft is never clean (CONTEXT.md)."""
+    return any(link.status == LinkStatus.FREEBIE for link in links)
 
 
 async def retry_failed_links(db: AsyncSession, draft_id: uuid.UUID) -> int:

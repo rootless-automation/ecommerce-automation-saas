@@ -314,9 +314,20 @@ class FakeMtproto:
             if post.forward_origin is not None:
                 origin = post.forward_origin
             elif self._kind(forward.account, forward.from_chat_id) is ChatKind.CHANNEL:
+                dialog = next(
+                    d for d in forward.account.dialogs if d.chat_id == forward.from_chat_id
+                )
+                chat: dict[str, Any] = {
+                    "id": forward.from_chat_id,
+                    "type": "channel",
+                    "title": "Source",
+                }
+                if dialog.username:
+                    # A public channel: the Bot API gives its username.
+                    chat["username"] = dialog.username
                 origin = {
                     "type": "channel",
-                    "chat": {"id": forward.from_chat_id, "type": "channel", "title": "Source"},
+                    "chat": chat,
                     "message_id": post.message_id,
                     "date": post.date,
                 }

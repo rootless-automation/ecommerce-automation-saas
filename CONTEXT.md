@@ -57,13 +57,17 @@ A merchant link that credits the operator for purchases.
 The URL of a merchant's product, or of a page (see **Page link**), with every tracking and affiliate parameter removed, so that it credits nobody.
 
 **Other link**:
-Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops or Telegram invites.
+Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops or Telegram invites, and that is not a **Social link**. It is published as it is.
+
+**Social link**:
+A link to WhatsApp (a chat, group or channel: `wa.me`, `whatsapp.com`) or to YouTube (`youtube.com`, `youtu.be`), in sight or where a short link led. It is taken out of every post, with its line when no other link is on it, and the **Review summary** says so. It does not change whether a draft is a **Clean draft**. A post with no text or media left once its links are taken out is skipped, with a note in the **Master channel**. The list is fixed, not a setting; Telegram invites are not Social links.
+_Avoid_: Promo link, blocked link, banned link
 
 **Failed link**:
 A merchant link the system could not turn into an affiliate link. The operator can retry it, publish with its clean URL, or reject the draft.
 
 **Freebie link**:
-A link to Daraz's page for sharing one person's freebie task (on `pages.daraz.com.bd`, with a `wh_pid` ending in `/slash/slash-share`), which asks readers to help that person, not to buy a product. A post with one is skipped whole, however it arrived: no **Draft** is made and its products are not remembered for spotting a **Duplicate**. A post forwarded by hand gets a reply in the **Operator chat** saying so; a post from a **Listened channel** is skipped without a word. A **Source edit** that adds one is not applied, with a note under the post in the **Master channel**. The rule is fixed, not a setting. Daraz's other pages on that host (campaign pages, the freebie chooser `slash-choose`) are not Freebie links.
+A link to Daraz's page for sharing one person's freebie task (on `pages.daraz.com.bd`, with a `wh_pid` ending in `/slash/slash-share`), which asks readers to help that person, not to buy a product. A post that also has a product link or a **Page link** of an enabled merchant keeps them: its Freebie links are removed and its **Draft** waits for the operator, whatever the **Approval mode**, with a line in its **Review summary** saying so. Any other post with one is skipped whole, however it arrived: no **Draft** is made, its products are not remembered for spotting a **Duplicate**, and a message in the **Master channel** says a post was skipped and from where. A **Source edit** that adds one to a published post, or leaves only one, is not applied, with a note under the post in the **Master channel**. The rule is fixed, not a setting. Daraz's other pages on that host (campaign pages, the freebie chooser `slash-choose`) are not Freebie links.
 _Avoid_: Referral link, slash link, share link
 
 **Link generator**:
@@ -91,7 +95,7 @@ A **Draft** that could not be posted because the operator has no usable **Master
 A **Draft** whose post someone edited in the **Master channel** while it was waiting for a decision. The edited post (text, formatting, replaced media) is published exactly as written: links are not converted again and the footer is not re-applied. Its **Failed link** choices are replaced by Publish now and Reject. Edits made in the Master channel after the decision are ignored. A hand edit blocks every later **Source edit**, before and after publishing, but not a **Source deletion**.
 
 **Clean draft**:
-A **Draft** with no **Failed links**, whose text fits Telegram's length limit (shorter for a post with media), and which is not a **Duplicate**. Only clean drafts auto-publish.
+A **Draft** with no **Failed links**, whose text fits Telegram's length limit (shorter for a post with media), which is not a **Duplicate**, and which had no **Freebie link** removed. Only clean drafts auto-publish.
 
 **Duplicate**:
 A post picked up from a **Listened channel** whose set of product **Product keys** (pages do not count, see **Page link**) equals that of another post of the same operator that arrived within the **Duplicate window**. It becomes a **Draft** that waits for the operator, with a note naming the earlier post and what happened to it. A post forwarded by hand is never a Duplicate, but a later pickup can be a Duplicate of it. A post removed by a **Source deletion** is forgotten, so a corrected repost is not a Duplicate of it. See ADR-0008.

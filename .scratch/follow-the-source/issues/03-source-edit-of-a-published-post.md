@@ -17,3 +17,5 @@
 - [ ] Tests: price changed → every channel and the master post edited with the operator's link, in a Manual and in an Auto channel; new link fails → no edits, note; too long → no edits, note; "Sold out" without links → applied; photo replaced → media edited; two quick edits → the latest only; a channel the operator removed → skipped; a failed delivery's channel → skipped; edit of a post never picked up, with a merchant link added → ignored.
 
 ## Comments
+
+**2026-12-10 — Freebie links.** An edited post is sorted again as `.scratch/freebie-links/` ticket 04 decided (its "Source edit" item): left with only a Freebie link → not applied, note "Source edit not applied: it leaves only a Freebie link."; a new Freebie link beside products → not applied to what was published, note "Source edit not applied: it adds a Freebie link.", but applied to a draft still waiting, the link removed and its 🎁 summary line shown; a Freebie link the earlier version already had → applied, the link removed again. Test with `ProcessedPost.skip` (`Skip.ONLY_FREEBIE`) and `freebie_link`.
