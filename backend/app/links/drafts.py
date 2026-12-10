@@ -44,7 +44,7 @@ async def process_links(
             return None
         forwarded = ForwardedContent.from_json(draft.forwarded_content)
     processed = await pipeline.process(forwarded, adapters=adapters, expander=expander)
-    if processed.only_freebie:
+    if processed.skipped_for_freebie_link:
         return processed.freebie_link
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id, with_for_update=True)

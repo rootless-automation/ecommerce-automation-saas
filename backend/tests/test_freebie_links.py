@@ -7,6 +7,8 @@ master channel saying so, and its products are not remembered for spotting Dupli
 import asyncio
 
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
 
 from app.config import Settings
 from tests.conftest import (
@@ -88,7 +90,11 @@ async def daraz_operator(
 
 
 async def test_a_hand_forward_with_only_a_freebie_link_is_skipped_with_a_master_channel_note(
-    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+    app: FastAPI,
+    operator: int,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+    fake_telegram: FakeTelegram,
 ) -> None:
     await send_update(hand_forward("Help me get this for free 👇", FREEBIE, message_id=42))
     await run_jobs()
@@ -99,6 +105,50 @@ async def test_a_hand_forward_with_only_a_freebie_link_is_skipped_with_a_master_
     [note] = sent_to(fake_telegram, MASTER)
     assert "reply_markup" not in note.payload
     assert sent_to(fake_telegram, operator) == []
+    async with app.state.sessionmaker() as db:
+        assert await db.scalar(text("SELECT count(*) FROM drafts")) == 0
+
+
+async def test_the_note_for_a_hand_forward_from_a_public_channel_links_to_the_post(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    await send_update(
+        forwarded_post(
+            operator,
+            text=f"Help me win {FREEBIE}",
+            entities=[entity("url", f"Help me win {FREEBIE}", FREEBIE)],
+            forward_origin={
+                "type": "channel",
+                "chat": {"id": -1001234567000, "type": "channel", "username": "freebiehub"},
+                "message_id": 512,
+                "date": 1764230000,
+            },
+        )
+    )
+    await run_jobs()
+
+    assert texts_in(fake_telegram, MASTER) == [f"{SKIPPED_BY_HAND}\nhttps://t.me/freebiehub/512"]
+
+
+async def test_a_daraz_short_link_that_cannot_be_expanded_keeps_the_post_from_being_skipped(
+    log_in: LogIn,
+    fake_telegram: FakeTelegram,
+    fake_daraz: FakeDaraz,
+    fake_web: FakeWeb,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+) -> None:
+    await daraz_operator(log_in, fake_telegram, fake_daraz)
+    unknown = "https://s.daraz.com.bd/s.Unkn0wn"
+    fake_web.time_out(unknown)
+
+    await send_update(hand_forward("Deal", unknown, "and help me win", FREEBIE))
+    await run_jobs()
+
+    # It may lead to a product: the draft waits for the operator, the Freebie link removed.
+    [summary] = fake_telegram.review_summaries()
+    assert REMOVED_ONE in summary.payload["text"].split("\n")
+    assert all(FREEBIE not in t for t in texts_in(fake_telegram, MASTER))
 
 
 async def test_a_listened_post_with_only_a_freebie_link_is_skipped_with_a_note_naming_its_channel(
@@ -251,7 +301,7 @@ async def test_a_freebie_link_behind_text_or_on_a_button_is_removed_and_its_text
     await run_jobs()
 
     [summary] = fake_telegram.review_summaries()
-    assert "🎁 Removed 2 Freebie links: check the text around it. Waits for you to publish." in (
+    assert "🎁 Removed 2 Freebie links: check the text around them. Waits for you to publish." in (
         summary.payload["text"].split("\n")
     )
     [preview] = [p for p in fake_telegram.posts("sendMessage") if p["chat_id"] == MASTER]
@@ -378,9 +428,17 @@ async def test_a_post_with_a_removed_freebie_link_counts_for_spotting_duplicates
     # The same product on its own is a Duplicate of it, and waits too.
     await fake_mtproto.post(GADGET_DEALS, channel_post(20, "Air fryer deal", AIR_FRYER))
     await deliver(fake_mtproto, send_update, run_jobs)
+    # And again with another Freebie link: both notes.
+    await fake_mtproto.post(
+        GADGET_DEALS, channel_post(21, "Air fryer, help me", AIR_FRYER, FREEBIE + "&taskId=2")
+    )
+    await deliver(fake_mtproto, send_update, run_jobs)
 
     assert published_to(fake_telegram) == []
-    first, second = fake_telegram.review_summaries()
+    first, second, third = fake_telegram.review_summaries()
     assert REMOVED_ONE in first.payload["text"].split("\n")
     assert second.payload["text"].startswith("Same products as a post from Deals BD, waiting since")
     assert REMOVED_ONE not in second.payload["text"].split("\n")
+    third_lines = third.payload["text"].split("\n")
+    assert third_lines[0].startswith("Same products as a post from Gadget Deals, waiting since")
+    assert REMOVED_ONE in third_lines

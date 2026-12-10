@@ -74,6 +74,6 @@ def link_summary(links: Sequence[LinkResult], adapters: Sequence[MerchantAdapter
     if freebies:
         lines.append(
             f"🎁 Removed {freebies} Freebie link{'s' if freebies > 1 else ''}: "
-            "check the text around it. Waits for you to publish."
+            f"check the text around {'them' if freebies > 1 else 'it'}. Waits for you to publish."
         )
     return lines

@@ -97,6 +97,13 @@ class LinkResult:
         return self.status in _PRODUCT_STATUSES
 
     @property
+    def may_hide_a_product(self) -> bool:
+        """A merchant's short link that could not be expanded: where it leads is unknown."""
+        return self.status == LinkStatus.UNRESOLVED and (self.error or "").startswith(
+            _COULD_NOT_EXPAND
+        )
+
+    @property
     def published_url(self) -> str | None:
         """What a product link becomes in the published post: the operator's affiliate
         link, or the clean URL while it has none (so no other affiliate is credited)."""
@@ -105,6 +112,7 @@ class LinkResult:
         return self.affiliate_url or self.clean_url
 
 
+_COULD_NOT_EXPAND = "could not expand"
 _PRODUCT_STATUSES = frozenset(
     {LinkStatus.PENDING, LinkStatus.CONVERTED, LinkStatus.CACHED, LinkStatus.FAILED}
 )
@@ -128,10 +136,13 @@ class ProcessedPost:
         )
 
     @property
-    def only_freebie(self) -> bool:
-        """A Freebie link and no product or Page link of an enabled merchant: the post is
-        skipped whole. With one, its Freebie links were taken out instead."""
-        return self.freebie_link is not None and not any(link.is_product for link in self.links)
+    def skipped_for_freebie_link(self) -> bool:
+        """A Freebie link and no product or Page link of an enabled merchant, nor a short
+        link of one that could not be expanded (it may lead to a product): the post is
+        skipped whole. Otherwise its Freebie links were taken out."""
+        return self.freebie_link is not None and not any(
+            link.is_product or link.may_hide_a_product for link in self.links
+        )
 
 
 def _absolute(url: str) -> str:
@@ -147,7 +158,7 @@ async def process(
 ) -> ProcessedPost:
     """Find every link in the post and work out what each one is; take out those that
     point back to the source channel, and the Freebie links of a post with something to
-    convert (`ProcessedPost.only_freebie`). Links are looked at concurrently."""
+    convert (`ProcessedPost.skipped_for_freebie_link`). Links are looked at concurrently."""
     router = _Router(adapters, expander, content.source_channel)
     classified = await asyncio.gather(*(router.classify(f) for f in find_links(content)))
     links = [link for link in classified if link is not None]
@@ -186,12 +197,12 @@ class _Router:
                 resolved = await self.expander.expand(url, arrived=self._understood)
             except ExpansionError as error:
                 if adapter is None:
-                    return replace(link, error=f"could not expand: {error}")
+                    return replace(link, error=f"{_COULD_NOT_EXPAND}: {error}")
                 return replace(
                     link,
                     status=LinkStatus.UNRESOLVED,
                     merchant=adapter.id,
-                    error=f"could not expand: {error}",
+                    error=f"{_COULD_NOT_EXPAND}: {error}",
                 )
             if resolved != url:
                 link = replace(link, resolved_url=resolved)

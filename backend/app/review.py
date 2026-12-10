@@ -208,7 +208,7 @@ async def _skip_for_freebie_link(
                 # Only a draft acknowledged before links were processed first has one.
                 with telegram_tasks.permanent_errors_ignored("acknowledgement not deleted"):
                     await telegram.delete_message(draft.review_chat_id, draft.ack_message_id)
-            chat_id = draft.review_chat_id or await master_channel.usable_chat_id(db, draft.user_id)
+            chat_id = await _review_chat(db, draft)
             if chat_id is None:
                 logger.info("no usable master channel: Freebie link note dropped")
             else:
@@ -237,11 +237,28 @@ async def _send_freebie_note(
     try:
         await telegram.send_message(chat_id, text, link_preview=False)
     except TelegramError as error:
-        if chat_id == draft.operator_chat_id or not await master_channel.record_refusal(
-            db, draft.user_id, chat_id, error
+        if not await _master_channel_refused(
+            db, draft.user_id, draft.operator_chat_id, chat_id, error
         ):
             raise
         logger.info("master channel refused the Freebie link note: %s", error.description)
+
+
+async def _review_chat(db: AsyncSession, draft: Draft) -> int | None:
+    """Where the draft is reviewed: the chat it is in already, or the operator's usable
+    master channel (None without one)."""
+    return draft.review_chat_id or await master_channel.usable_chat_id(db, draft.user_id)
+
+
+async def _master_channel_refused(
+    db: AsyncSession, user_id: uuid.UUID, operator_chat_id: int, chat_id: int, error: TelegramError
+) -> bool:
+    """Whether the operator's master channel refused a message because the bot can't post
+    there (recorded so; the caller commits). False for the operator chat and for any
+    other refusal, which the caller raises."""
+    return chat_id != operator_chat_id and await master_channel.record_refusal(
+        db, user_id, chat_id, error
+    )
 
 
 async def resume_converting(
@@ -300,7 +317,7 @@ async def _acknowledge(
                     draft.review_chat_id, draft.summary_message_id, CONVERTING
                 )
         elif not draft.preview_message_ids and draft.ack_message_id is None:
-            chat_id = draft.review_chat_id or await master_channel.usable_chat_id(db, draft.user_id)
+            chat_id = await _review_chat(db, draft)
             if chat_id is None or quiet or await _many_converting(db, draft.user_id, quiet_above):
                 return True
             try:
@@ -313,8 +330,8 @@ async def _acknowledge(
             try:
                 sent = await telegram.send_message(chat_id, CONVERTING)
             except TelegramError as error:
-                if chat_id == draft.operator_chat_id or not await master_channel.record_refusal(
-                    db, draft.user_id, chat_id, error
+                if not await _master_channel_refused(
+                    db, draft.user_id, draft.operator_chat_id, chat_id, error
                 ):
                     raise
                 logger.info("master channel refused the acknowledgement: %s", error.description)
@@ -378,8 +395,8 @@ async def _show_for_review(
                 )
             except TelegramError as error:
                 await session.rollback()
-                if chat_id == operator_chat_id or not await master_channel.record_refusal(
-                    session, user_id, chat_id, error
+                if not await _master_channel_refused(
+                    session, user_id, operator_chat_id, chat_id, error
                 ):
                     raise
                 held = await session.get(Draft, draft_id, with_for_update=True)
