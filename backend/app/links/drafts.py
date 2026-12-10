@@ -33,8 +33,9 @@ async def process_links(
     ones as a post from within their duplicate window is marked a Duplicate (app.duplicates).
     Expanding links takes network calls, so no row lock is held meanwhile.
 
-    For a post with a Freebie link, nothing is stored or remembered: the link is
-    returned (as expanded), and the caller skips the post."""
+    For a post whose only link worth anything is a Freebie link, nothing is stored or
+    remembered: the link is returned (as expanded), and the caller skips the post. A
+    Freebie link beside a product or Page link was taken out, and is stored as such."""
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id)
         if draft is None or draft.status != DraftStatus.CONVERTING:
@@ -43,7 +44,7 @@ async def process_links(
             return None
         forwarded = ForwardedContent.from_json(draft.forwarded_content)
     processed = await pipeline.process(forwarded, adapters=adapters, expander=expander)
-    if processed.freebie_link is not None:
+    if processed.only_freebie:
         return processed.freebie_link
     async with sessionmaker() as db:
         draft = await db.get(Draft, draft_id, with_for_update=True)
@@ -88,6 +89,11 @@ def converted_content(draft: Draft, links: list[LinkResult]) -> ForwardedContent
 
 def has_failed_links(links: list[LinkResult]) -> bool:
     return any(link.status == LinkStatus.FAILED for link in links)
+
+
+def has_removed_freebie_links(links: list[LinkResult]) -> bool:
+    """Freebie links were taken out of the post: the draft is never clean (CONTEXT.md)."""
+    return any(link.status == LinkStatus.FREEBIE for link in links)
 
 
 async def retry_failed_links(db: AsyncSession, draft_id: uuid.UUID) -> int:

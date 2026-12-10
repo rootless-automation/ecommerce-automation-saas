@@ -41,7 +41,12 @@ def link_summary(links: Sequence[LinkResult], adapters: Sequence[MerchantAdapter
     converted) and its other links."""
     lines: list[str] = []
     for adapter in adapters:
-        mine = [link for link in links if link.merchant == adapter.id]
+        # A Freebie link taken out is not one of the merchant's links to publish.
+        mine = [
+            link
+            for link in links
+            if link.merchant == adapter.id and link.status != LinkStatus.FREEBIE
+        ]
         if not mine:
             continue
         products = [link for link in mine if link.is_product]
@@ -65,4 +70,10 @@ def link_summary(links: Sequence[LinkResult], adapters: Sequence[MerchantAdapter
     removed = sum(1 for link in links if link.status == LinkStatus.REMOVED)
     if removed:
         lines.append(f"Removed {removed} link{'s' if removed > 1 else ''} to the source channel.")
+    freebies = sum(1 for link in links if link.status == LinkStatus.FREEBIE)
+    if freebies:
+        lines.append(
+            f"🎁 Removed {freebies} Freebie link{'s' if freebies > 1 else ''}: "
+            "check the text around it. Waits for you to publish."
+        )
     return lines

@@ -30,7 +30,8 @@ class LinkStatus(StrEnum):
     OTHER = "other"
     # A link or mention pointing back to the source channel: taken out of the post.
     REMOVED = "removed"
-    # A Freebie link (CONTEXT.md): its post is skipped whole, so it is never stored.
+    # A Freebie link (CONTEXT.md): taken out of a post with something to convert; any
+    # other post with one is skipped whole, and its links never stored.
     FREEBIE = "freebie"
 
 
@@ -116,8 +117,7 @@ class ProcessedPost:
 
     @property
     def freebie_link(self) -> str | None:
-        """The post's first Freebie link (where a short link led): with one, the post is
-        skipped."""
+        """The post's first Freebie link (where a short link led), if it has one."""
         return next(
             (
                 link.resolved_url or link.original_url
@@ -126,6 +126,12 @@ class ProcessedPost:
             ),
             None,
         )
+
+    @property
+    def only_freebie(self) -> bool:
+        """A Freebie link and no product or Page link of an enabled merchant: the post is
+        skipped whole. With one, its Freebie links were taken out instead."""
+        return self.freebie_link is not None and not any(link.is_product for link in self.links)
 
 
 def _absolute(url: str) -> str:
@@ -140,18 +146,18 @@ async def process(
     expander: LinkExpander,
 ) -> ProcessedPost:
     """Find every link in the post and work out what each one is; take out those that
-    point back to the source channel. Links are looked at concurrently."""
+    point back to the source channel, and the Freebie links of a post with something to
+    convert (`ProcessedPost.only_freebie`). Links are looked at concurrently."""
     router = _Router(adapters, expander, content.source_channel)
     classified = await asyncio.gather(*(router.classify(f) for f in find_links(content)))
     links = [link for link in classified if link is not None]
-    removal = remove(
-        content, [link.location for link in links if link.status == LinkStatus.REMOVED]
-    )
+    taken_out = {LinkStatus.REMOVED, LinkStatus.FREEBIE}
+    removal = remove(content, [link.location for link in links if link.status in taken_out])
     return ProcessedPost(
         removal.content,
         [
             link
-            if link.status == LinkStatus.REMOVED
+            if link.status in taken_out
             else replace(link, location=removal.relocate(link.location))
             for link in links
         ],

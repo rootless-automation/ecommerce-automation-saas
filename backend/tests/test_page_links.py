@@ -236,7 +236,7 @@ async def test_a_short_link_that_leads_to_a_page_is_converted_as_that_page(
     assert fake_web.requested == [short]
 
 
-async def test_a_page_link_beside_a_freebie_link_is_skipped_with_its_post(
+async def test_a_page_link_beside_a_freebie_link_is_kept_and_the_freebie_link_removed(
     log_in: LogIn,
     fake_telegram: FakeTelegram,
     fake_daraz: FakeDaraz,
@@ -244,12 +244,13 @@ async def test_a_page_link_beside_a_freebie_link_is_skipped_with_its_post(
     run_jobs: RunJobs,
 ) -> None:
     await daraz_operator(log_in, fake_telegram, fake_daraz)
-    asked_before = len(fake_daraz.calls)
     freebie = f"{ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-share&taskId=1"
 
     await send_update(hand_forward("Sale, and help me win", SALE, freebie))
     await run_jobs()
 
-    assert fake_telegram.review_summaries() == []
-    assert previews(fake_telegram) == []
-    assert len(fake_daraz.calls) == asked_before
+    # A Page link counts as something to convert (freebie-links ticket 04).
+    affiliate_link = fake_daraz.made_for(ACCOUNT, SALE_CLEAN)
+    assert previews(fake_telegram) == [f"Sale, and help me win {affiliate_link}"]
+    [summary] = fake_telegram.review_summaries()
+    assert summary.payload["text"].split("\n")[:2] == ["Daraz ×1 ✓", f"• {SALE_KEY}"]

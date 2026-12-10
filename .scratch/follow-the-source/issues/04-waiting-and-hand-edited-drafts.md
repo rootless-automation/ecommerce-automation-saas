@@ -13,3 +13,5 @@
 - [ ] Tests: waiting draft with a failed link, edit fixes it → summary has Publish now and Reject only, still waiting in an Auto channel; clean waiting draft, edit adds a failing link → retry choices appear; Publish now after an edit sends the edited version; hand edit then source edit → post unchanged, note; hand edit, publish, source edit → destinations unchanged, note; hand edit then source deletion → deleted (with 02).
 
 ## Comments
+
+**2026-12-10 — Freebie links.** An edited post is sorted again as `.scratch/freebie-links/` ticket 04 decided (its "Source edit" item): left with only a Freebie link → not applied, note "Source edit not applied: it leaves only a Freebie link."; a new Freebie link beside products → not applied to what was published, note "Source edit not applied: it adds a Freebie link.", but applied to a draft still waiting, the link removed and its 🎁 summary line shown; a Freebie link the earlier version already had → applied, the link removed again. Test with `ProcessedPost.only_freebie` and `freebie_link`.

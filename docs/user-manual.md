@@ -27,7 +27,7 @@ When one person does both, follow Part A and then Part B.
 | Cap auto-publishing with an hourly **auto-publish limit**, and catch up on posts missed during a restart | Works |
 | Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
 | Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
-| Skip every post with a **Freebie link** (Daraz's "help me get this for free" share page): no draft is made of it | Works in tests |
+| Remove **Freebie links** (Daraz's "help me get this for free" share page) from a post that also has a product or Page link, and hold its draft for you; skip a post with nothing else to convert, with a note in the master channel | Works in tests |
 
 A draft's post in your master channel shows it exactly as it will be published, with your
 affiliate links in it.
@@ -439,7 +439,8 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 | A result with `✓`, `✗` or `?` per channel | A draft did not reach every channel. `?` means the post may have gone out; check the channel. |
 | A review summary starting `Auto-publish limit reached (200/h)` | The hourly limit was reached, so this draft waits for your review. |
 | A review summary starting `Same products as a post from <channel>, …` (or `as your forward`) | A duplicate: a post with the same products arrived within your duplicate window. Publish it or reject it. |
-| `Skipped: this post has a Freebie link.` (a reply in your chat with the bot) | The post you forwarded links to Daraz's page for sharing someone's freebie task, so no draft was made of it, even if it also had product links. Such a post from a listened channel is skipped without a message. To publish the rest, post it yourself without that link. |
+| `🎁 Skipped a post from <channel>: it has only a Freebie link.` (or `a post you forwarded`), in the master channel | The post links to Daraz's page for sharing someone's freebie task and has no product or Page link to convert, so no draft was made of it. For a public channel the note links to the post. |
+| A review summary with `🎁 Removed 1 Freebie link: check the text around it. Waits for you to publish.` | The post's Freebie link was taken out and its product links kept. The words around the link stay, so read the post before you publish it: edit it in the master channel if a line no longer makes sense. It is never auto-published. |
 | `✏️ Edited by hand: it will be published exactly as it is now.` | Someone edited the post, and the system has the edit (B5). |
 
 With the master channel muted in Telegram, an auto-published post doesn't notify you.
