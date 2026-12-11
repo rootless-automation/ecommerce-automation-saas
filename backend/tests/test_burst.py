@@ -27,6 +27,7 @@ from tests.review_helpers import press
 from tests.test_auto_publish import DESTINATIONS, with_destinations
 from tests.test_daraz_expiry import SESSION, connect
 from tests.test_listened_posts import PHONE, listening
+from tests.updates import entity
 
 SOURCES = 50
 POSTS_PER_SOURCE = 3
@@ -255,9 +256,10 @@ async def test_a_campaign_burst_gets_through_whole_and_within_telegrams_limits(
 
 
 # The mixed burst (`.scratch/freebie-links/` tickets 01, 03 and 04, `.scratch/social-links/`
-# ticket 01): of every ten posts, one has a product and a Freebie link in sight, one a
-# product and a Freebie link behind a short link, one only a Page link, one only a Freebie
-# link, and two a product with a WhatsApp or a YouTube line.
+# tickets 01 and 02): of every ten posts, one has a product and a Freebie link in sight, one
+# a product and a Freebie link behind a short link, one only a Page link, one only a Freebie
+# link, and five a product with a Social link line: WhatsApp, YouTube and Instagram in
+# sight, Facebook and TikTok behind Bengali text.
 _ROUTER = "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router"
 FREEBIE = (
     f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-share"
@@ -265,13 +267,27 @@ FREEBIE = (
 )
 PAGES = 3
 FREEBIE_IN_SIGHT, FREEBIE_BEHIND_A_SHORT_LINK, PAGE_ONLY, FREEBIE_ONLY = 3, 6, 8, 9
-WHATSAPP_LINE, YOUTUBE_LINE = 1, 2
+WHATSAPP_LINE, YOUTUBE_LINE, FACEBOOK_LINE, INSTAGRAM_LINE, TIKTOK_LINE = 1, 2, 4, 5, 7
+SOCIAL_LINES = (WHATSAPP_LINE, YOUTUBE_LINE, FACEBOOK_LINE, INSTAGRAM_LINE, TIKTOK_LINE)
 
 
-def social_line(n: int) -> str:
-    if n % 10 == WHATSAPP_LINE:
-        return f"📢 Join our WhatsApp: https://chat.whatsapp.com/Src{n}"
-    return f"▶️ Watch the review: https://youtu.be/v{n}"
+def social_line(n: int) -> tuple[str, dict[str, Any]]:
+    """The nth post's Social link line, and the link's entity (its offset within the
+    line)."""
+    kind = n % 10
+    if kind == FACEBOOK_LINE:
+        line = "🎥 ভিডিও দেখুন"
+        return line, entity("text_link", line, "ভিডিও দেখুন", url=f"https://fb.watch/v{n}/")
+    if kind == TIKTOK_LINE:
+        line = "👉 টিকটকে ফলো করুন"
+        return line, entity("text_link", line, "ফলো করুন", url=f"https://vm.tiktok.com/Z{n}/")
+    if kind == WHATSAPP_LINE:
+        line = f"📢 Join our WhatsApp: https://chat.whatsapp.com/Src{n}"
+    elif kind == YOUTUBE_LINE:
+        line = f"▶️ Watch the review: https://youtu.be/v{n}"
+    else:
+        line = f"📸 Instagram: https://www.instagram.com/src{n}"
+    return line, entity("url", line, line[line.index("https://") :])
 
 
 def freebie_short_link(n: int) -> str:
@@ -306,12 +322,12 @@ def mixed_post(n: int) -> tuple[FakePost, ...]:
         )
     if kind == PAGE_ONLY:
         return _text_post(n, f"Sale {n}:", page(n))
-    if kind in (WHATSAPP_LINE, YOUTUBE_LINE):
+    if kind in SOCIAL_LINES:
         [post] = burst_post(n)
-        line = social_line(n)
-        url = line[line.index("https://") :]
+        line, link = social_line(n)
         text = f"{post.text}\n{line}"
-        link = {"type": "url", "offset": len(text) - len(url), "length": len(url)}
+        # The caption has no emoji: its length is the line's offset in UTF-16 units too.
+        link = {**link, "offset": len(post.text or "") + 1 + link["offset"]}
         return (FakePost(post.message_id, text=text, entities=[*post.entities, link]),)
     return burst_post(n)
 
@@ -414,12 +430,22 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     sent = Counter((r.payload["chat_id"], _caption(r.payload)) for r in to_destinations)
     assert max(sent.values()) == 1
     # No Freebie link went anywhere, nor its short link, nor the text of a skipped post,
-    # nor a WhatsApp or YouTube line; and no word in the operator chat.
+    # nor a Social link or its line; and no word in the operator chat.
     everything_sent = json.dumps([r.payload for r in fake_telegram.requests], ensure_ascii=False)
     assert "slash-share" not in everything_sent
     assert "s.fb" not in everything_sent
     assert "help me claim" not in everything_sent
-    for forbidden in ("whatsapp.com", "youtu.be", "Join our WhatsApp", "Watch the review"):
+    for forbidden in (
+        "whatsapp.com",
+        "youtu.be",
+        "fb.watch",
+        "instagram.com",
+        "tiktok.com",
+        "Join our WhatsApp",
+        "Watch the review",
+        "ভিডিও দেখুন",
+        "টিকটকে ফলো করুন",
+    ):
         assert forbidden not in everything_sent
     assert not [
         r for r in fake_telegram.requests if r.payload.get("chat_id") == OPERATOR_TELEGRAM_ID
@@ -443,6 +469,6 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     print(
         f"\nmixed burst: {POSTS} posts in {elapsed:.1f} s; {with_freebie} held with a "
         f"Freebie link removed, {freebie_only} skipped, {page_posts} Page link posts and "
-        f"{len(products)} products published ({kinds[WHATSAPP_LINE] + kinds[YOUTUBE_LINE]} "
-        f"posts with a WhatsApp or YouTube line), {duplicates} Duplicates held"
+        f"{len(products)} products published ({sum(kinds[k] for k in SOCIAL_LINES)} "
+        f"posts with a Social link line), {duplicates} Duplicates held"
     )

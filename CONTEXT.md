@@ -60,7 +60,7 @@ The URL of a merchant's product, or of a page (see **Page link**), with every tr
 Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops or Telegram invites, and that is not a **Social link**. It is published as it is.
 
 **Social link**:
-A link to WhatsApp (a chat, group or channel: `wa.me`, `whatsapp.com`) or to YouTube (`youtube.com`, `youtu.be`), in sight or where a short link led. It is taken out of every post, with its line when no other link is on it, and the **Review summary** says so. It does not change whether a draft is a **Clean draft**. A post with no text or media left once its links are taken out is skipped, with a note in the **Master channel**. The list is fixed, not a setting; Telegram invites are not Social links.
+A link to WhatsApp (a chat, group or channel: `wa.me`, `whatsapp.com`), YouTube (`youtube.com`, `youtu.be`), Facebook (`facebook.com`, `fb.com`, `fb.watch`, `fb.me`), Messenger (`m.me`, `messenger.com`), Instagram (`instagram.com`, `instagr.am`, `ig.me`) or TikTok (`tiktok.com`), in sight, behind text or where a short link led. Facebook's wrapper for links leading off Facebook (`l.facebook.com`, `lm.facebook.com`) is not one: where it leads decides. It is taken out of every post, with its line when no other link is on it, and the **Review summary** says so. It does not change whether a draft is a **Clean draft**. A post with no text or media left once its links are taken out is skipped, with a note in the **Master channel**. The list is fixed, not a setting; Telegram invites are not Social links.
 _Avoid_: Promo link, blocked link, banned link
 
 **Failed link**:
