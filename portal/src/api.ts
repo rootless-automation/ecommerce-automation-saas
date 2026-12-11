@@ -31,7 +31,7 @@ export type Connection = {
   status: ConnectionStatus;
   connected_at: string | null;
   last_verified_at: string | null;
-  /** When the 6-hourly session check last found it working. */
+  /** When the hourly session check last found it working. */
   last_checked_at: string | null;
   /** When it was found expired (null while active). */
   expired_at: string | null;

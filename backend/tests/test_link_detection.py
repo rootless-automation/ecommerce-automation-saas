@@ -102,7 +102,7 @@ async def test_links_and_mentions_of_the_source_channel_are_removed(
         "More deals: https://t.me/deals_master\n"
         "Join @Deals_Master for more!\n"
         "https://t.me/c/1234567890/77\n"
-        "Channel: follow us"
+        "Channel: follow us, or try another shop"
     )
     update = forwarded_post(
         operator,
@@ -114,6 +114,7 @@ async def test_links_and_mentions_of_the_source_channel_are_removed(
             entity("url", text, "https://t.me/c/1234567890/77"),
             entity("bold", text, "Channel"),
             entity("text_link", text, "follow us", url="https://telegram.me/deals_master/12"),
+            entity("text_link", text, "another shop", url="https://othershop.example/item/9"),
         ],
         reply_markup={
             "inline_keyboard": [
@@ -128,12 +129,17 @@ async def test_links_and_mentions_of_the_source_channel_are_removed(
     await press(send_update, summary, "Publish anyway", presser=operator)
     await run_jobs()
 
-    expected_text = "Fan: grab it here\nMore deals:\nJoin for more!\nChannel: follow us"
+    # A line with nothing else linked goes whole; beside a link that stays, a link behind
+    # text loses only its link.
+    expected_text = "Fan: grab it here\nChannel: follow us, or try another shop"
     expected = {
         "text": expected_text,
         "entities": [
             entity("text_link", expected_text, "grab it here", url=FAN),
             entity("bold", expected_text, "Channel"),
+            entity(
+                "text_link", expected_text, "another shop", url="https://othershop.example/item/9"
+            ),
         ],
         "reply_markup": {"inline_keyboard": [[{"text": "Buy", "url": FAN}]]},
     }
@@ -152,17 +158,16 @@ async def test_links_and_mentions_of_the_source_channel_are_removed(
 async def test_other_links_are_kept_and_listed(
     operator: int, send_update: Webhook, run_jobs: Any, fake_telegram: FakeTelegram
 ) -> None:
-    text = f"Also at another shop: https://othershop.example/item/9\nAsk @someone\n{FAN}"
+    text = f"Also at another shop: https://othershop.example/item/9\n{FAN}"
     update = forwarded_post(
         operator,
         text=text,
         entities=[
             entity("url", text, "https://othershop.example/item/9"),
-            entity("mention", text, "@someone"),
             entity("url", text, FAN),
         ],
         reply_markup={
-            "inline_keyboard": [[{"text": "Friends", "url": "https://t.me/other_channel"}]]
+            "inline_keyboard": [[{"text": "Friends", "url": "https://friends.example/deals"}]]
         },
         forward_origin=SOURCE,
     )
@@ -175,7 +180,7 @@ async def test_other_links_are_kept_and_listed(
         "• daraz:210987654 ✗",
         "Other links: 2",
         "• https://othershop.example/item/9",
-        "• https://t.me/other_channel",
+        "• https://friends.example/deals",
     ]
     [preview] = fake_telegram.posts("sendMessage")
     assert (preview["text"], preview["entities"], preview["reply_markup"]) == (

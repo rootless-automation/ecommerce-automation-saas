@@ -24,17 +24,30 @@ class IncomingMessage:
 @dataclass(frozen=True)
 class SourceChannel:
     """The channel or group a forwarded post came from, as far as Telegram tells: a
-    public one has a username; a private one only its chat ID."""
+    public one has a username; a private one only its chat ID. `message_id`: the post's
+    own ID there, when Telegram tells (a channel's post; an album's first item)."""
 
     chat_id: int | None
     username: str | None
+    message_id: int | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {"chat_id": self.chat_id, "username": self.username}
+        return {"chat_id": self.chat_id, "username": self.username, "message_id": self.message_id}
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Self:
-        return cls(chat_id=data.get("chat_id"), username=data.get("username"))
+        return cls(
+            chat_id=data.get("chat_id"),
+            username=data.get("username"),
+            message_id=data.get("message_id"),
+        )
+
+    @property
+    def post_link(self) -> str | None:
+        """The post's public link, for a public channel's post."""
+        if self.username is None or self.message_id is None:
+            return None
+        return f"https://t.me/{self.username}/{self.message_id}"
 
 
 def source_channel(message: dict[str, Any]) -> SourceChannel | None:
@@ -50,8 +63,11 @@ def source_channel(message: dict[str, Any]) -> SourceChannel | None:
     )
     if not isinstance(chat, dict) or ("id" not in chat and not chat.get("username")):
         return None
+    message_id = origin.get("message_id") or message.get("forward_from_message_id")
     return SourceChannel(
-        chat_id=int(chat["id"]) if "id" in chat else None, username=chat.get("username")
+        chat_id=int(chat["id"]) if "id" in chat else None,
+        username=chat.get("username"),
+        message_id=int(message_id) if message_id is not None else None,
     )
 
 

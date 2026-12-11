@@ -20,12 +20,15 @@ When one person does both, follow Part A and then Part B.
 | Convert Daraz links into your affiliate links | Works in tests; live conversion waits for ticket 02 to capture Daraz's real link generator request |
 | Publish a draft to your destination channels with Publish / Reject buttons | Works |
 | Edit a waiting draft's post in the master channel and have the edited version published | Works in tests; the live check is master channel ticket 07 |
-| Get one alert in the operator chat when your Daraz connection expires | Works in tests; the live 6-hourly check waits for ticket 02 to capture a real Daraz request for it |
+| Get one alert in the operator chat when your Daraz connection expires | Works in tests; the live hourly check waits for ticket 02 to capture a real Daraz request for it |
 | Forward albums (several photos in one post) and posts with buttons | Works |
 | Connect a Telegram account as your **listener** and choose **listened channels**, so deal posts reach the bot without you forwarding them | Works in tests; the live check on always-on hosting is sprint 2 ticket 10 |
 | Choose an **approval mode** per listened channel and for your own forwards: review each draft, or auto-publish clean ones | Works |
 | Cap auto-publishing with an hourly **auto-publish limit**, and catch up on posts missed during a restart | Works |
 | Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
+| Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
+| Remove **Freebie links** (Daraz's "help me get this for free" share page) from a post that also has a product or Page link, and hold its draft for you; skip a post with nothing else to convert, with a note in the master channel | Works in tests |
+| Remove **Social links** (WhatsApp, YouTube, Facebook, Messenger, Instagram, TikTok and Telegram links, @mentions and email addresses) from every post, with their line when nothing else on it is a link; auto-publishing is not affected | Works in tests |
 
 A draft's post in your master channel shows it exactly as it will be published, with your
 affiliate links in it.
@@ -57,7 +60,7 @@ Copy `backend/.env.example` to `backend/.env` and set:
 | `TELEGRAM_BOT_USERNAME` | The bot's username, without the `@` (e.g. `my_deals_bot`) |
 | `TELEGRAM_WEBHOOK_SECRET` | Any long random string: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `NGROK_AUTHTOKEN` | From the ngrok dashboard → **Your Authtoken** |
-| `TICK_SECRET` | Any long random string, made the same way as the webhook secret. The 6-hourly check (A6) sends it. |
+| `TICK_SECRET` | Any long random string, made the same way as the webhook secret. The hourly check (A6) sends it. |
 | `CREDENTIALS_MASTER_KEY` | Encrypts operators' Daraz cookies and listener accounts: `python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`. Changing it later means operators paste their cookies again and reconnect their listener account. |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Only for listening (B6). Create a Telegram application at <https://my.telegram.org> → **API development tools**, under your own account, and copy its ID and hash. One application serves every operator. Without them, operators can't connect a listener account. |
 
@@ -103,16 +106,16 @@ docker compose exec backend python -m app.cli allowlist --telegram-id <their ID>
 Allowlisting doesn't create the operator account yet: their first portal login does
 (Part B). Until then, the bot ignores them too.
 
-### A6. Schedule the 6-hourly Daraz check
+### A6. Schedule the hourly Daraz check
 
-Every 6 hours the system checks each operator's Daraz connection, so an expired one is
-noticed before a forward needs it. A free [cron-job.org](https://cron-job.org/) job
+Every hour the system checks each operator's Daraz connection. The check keeps the
+Daraz login in use, so it is less likely to end, and an expired one is noticed before a
+forward needs it. A free [cron-job.org](https://cron-job.org/) job
 starts the check by calling the system's `/tick` address.
 
 1. Sign up at cron-job.org and click **Create cronjob**.
 2. **URL:** `<public address>/tick`.
-3. **Execution schedule:** every 6 hours (for example, custom: minute `0`, hours
-   `0,6,12,18`).
+3. **Execution schedule:** every hour (for example, custom: minute `0`, every hour).
 4. Under **Advanced**:
    - **Request method:** `POST`.
    - **Headers:** add `X-Tick-Secret` with the `TICK_SECRET` value from `backend/.env`.
@@ -180,7 +183,7 @@ kept, with nothing shown anywhere. The bot sends you **one alert** in the operat
 - No master channel: set one (steps 1–3).
 - The bot can't post in it: make the bot an admin with **Post messages** again, then
   click **Re-verify** in the card. The system also looks again by itself at each scheduled
-  check (A6: every 6 hours).
+  check (A6: every hour).
 - The card says **Public**: in Telegram, set the channel's type back to **Private**, then
   click **Re-verify**. The system notices a channel made public only when it is
   re-verified, so keep the channel private from the start.
@@ -238,7 +241,7 @@ The cookies are stored encrypted and are never shown again, not even to you.
 
 When Daraz logs you out, the status turns **Expired** and the bot sends you **one alert**
 in the operator chat: "⚠ Your Daraz connection has expired…". The system finds this out
-through its 6-hourly check, or as soon as a forward or **Test connection** runs into it.
+through its hourly check, or as soon as a forward or **Test connection** runs into it.
 Until you paste fresh cookies, Daraz links fail with "connection expired" without asking
 Daraz, and no further alerts come. Log in to `adsense.daraz.com.bd` again and paste fresh
 cookies (steps 2–3): the status becomes **Active**, and a later expiry alerts you again.
@@ -417,8 +420,9 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 - Posts you forward by hand are never held as duplicates. A listened post with the same
   products as your forward is.
 - The products must match exactly. One product posted alone is not a duplicate of a
-  list that included it. Posts with no product link (a store or campaign page only) are
-  never duplicates.
+  list that included it. Pages don't count: posts with no product link (a store or
+  campaign page only) are never duplicates, and a product posted with a campaign page
+  is a duplicate of the same product posted alone.
 - An earlier post that failed to publish everywhere doesn't count: the next copy runs
   as normal.
 - Every copy starts the window again. A product that a channel reposts more often than
@@ -436,6 +440,10 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 | A result with `✓`, `✗` or `?` per channel | A draft did not reach every channel. `?` means the post may have gone out; check the channel. |
 | A review summary starting `Auto-publish limit reached (200/h)` | The hourly limit was reached, so this draft waits for your review. |
 | A review summary starting `Same products as a post from <channel>, …` (or `as your forward`) | A duplicate: a post with the same products arrived within your duplicate window. Publish it or reject it. |
+| `🎁 Skipped a post from <channel>: it has only a Freebie link.` (or `a post you forwarded`), in the master channel | The post links to Daraz's page for sharing someone's freebie task and has no product or Page link to convert, so no draft was made of it. For a public channel the note links to the post. |
+| `Skipped a post from <channel>: nothing is left once its links are removed.` (or `a post you forwarded`), in the master channel | The post had only social media links, @mentions or email addresses (or links back to its source channel) and no photo or video, so once they were taken out there was nothing to publish. |
+| A review summary with `Removed 2 social media links, 1 @mention and 1 email address.` (only the kinds removed) | Links to WhatsApp (`wa.me`, `whatsapp.com`), YouTube (`youtube.com`, `youtu.be`), Facebook (`facebook.com`, `fb.com`, `fb.watch`, `fb.me`), Messenger (`m.me`, `messenger.com`), Instagram (`instagram.com`, `instagr.am`, `ig.me`), TikTok (`tiktok.com`) or Telegram (`t.me`, `telegram.me`, including invites like `t.me/+…`), @mentions such as `@some_page_name`, and email addresses of any domain were taken out, whether shown or hidden behind text (such as "ভিডিও দেখুন"), each with its line when no other link was on that line. A line that also has a product link keeps the product link. This does not hold the draft: in auto mode it publishes as usual. |
+| A review summary with `🎁 Removed 1 Freebie link: check the text around it. Waits for you to publish.` | The post's Freebie link was taken out and its product links kept. The words around the link stay, so read the post before you publish it: edit it in the master channel if a line no longer makes sense. It is never auto-published. |
 | `✏️ Edited by hand: it will be published exactly as it is now.` | Someone edited the post, and the system has the edit (B5). |
 
 With the master channel muted in Telegram, an auto-published post doesn't notify you.

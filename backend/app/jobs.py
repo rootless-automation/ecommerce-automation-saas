@@ -8,8 +8,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import procrastinate
+import psycopg
 import psycopg_pool
+import sqlalchemy.exc
 from procrastinate.app import WorkerOptions
+from procrastinate.exceptions import ConnectorException
 from procrastinate.jobs import Job
 from procrastinate.retry import BaseRetryStrategy, RetryDecision
 
@@ -26,6 +29,25 @@ MAX_RETRIES = 3
 # (MustWait): it is waited out this often before the job gives up, whatever else went
 # wrong meanwhile.
 MAX_RATE_LIMIT_RETRIES = 20
+# The database could not be reached: the connection failed or dropped (the pooler full,
+# say, while an old and a new process overlap in a deploy), or the app's pool had none
+# free in time. Like a network error, it may work next time. Other database errors (a
+# constraint, a bug) would fail again.
+_DATABASE_UNREACHABLE = (
+    psycopg.OperationalError,
+    psycopg.InterfaceError,
+    sqlalchemy.exc.OperationalError,
+    sqlalchemy.exc.InterfaceError,
+    sqlalchemy.exc.TimeoutError,
+    ConnectorException,
+)
+
+# A queue's worker that stopped is started again after this, doubling up to a minute
+# while it keeps stopping.
+WORKER_RESTART_DELAY_SECONDS = 1.0
+_WORKER_RESTART_DELAY_MAX_SECONDS = 60.0
+# A worker that ran this long before it stopped starts the backoff again from the start.
+_WORKER_RAN_A_WHILE_SECONDS = 60.0
 
 # Each queue has a worker of its own, so a job never waits behind another queue's jobs:
 # a button is answered while posts convert, and publishing starts while they convert.
@@ -58,10 +80,11 @@ def _draft_lock(draft_id: uuid.UUID) -> dict[str, Any]:
 
 
 class TransientErrorRetry(BaseRetryStrategy):
-    """Retry only what may succeed next time: network errors and Telegram 5xx with
-    exponential backoff, and 429 after Telegram's `retry_after`, which doesn't count as
-    one of the job's retries. Permanent errors (and bugs) fail the job immediately,
-    unless `any_error`, for jobs safe to re-run."""
+    """Retry only what may succeed next time: network errors, Telegram 5xx and a
+    database that could not be reached, with exponential backoff, and 429 after
+    Telegram's `retry_after`, which doesn't count as one of the job's retries. Permanent
+    errors (and bugs) fail the job immediately, unless `any_error`, for jobs safe to
+    re-run."""
 
     def __init__(self, *, base_delay_seconds: float, any_error: bool = False) -> None:
         self._base_delay_seconds = base_delay_seconds
@@ -76,7 +99,9 @@ class TransientErrorRetry(BaseRetryStrategy):
         if isinstance(exception, TelegramError):
             if not exception.is_transient:
                 return None
-        elif not (self._any_error and isinstance(exception, Exception)):
+        elif not isinstance(exception, _DATABASE_UNREACHABLE) and not (
+            self._any_error and isinstance(exception, Exception)
+        ):
             return None
         retry_after = exception.retry_after if isinstance(exception, TelegramError) else None
         if retry_after is not None:
@@ -380,19 +405,25 @@ class Jobs:
             ).defer_async(telegram_user_id=telegram_user_id)
 
     async def _supervise_worker(self, queue: str, concurrency: int) -> None:
-        """Keep a queue's worker running, restarting it with backoff if it crashes
-        (for example when the database connection drops)."""
-        delay = 1.0
+        """Keep a queue's worker running for the life of the process, restarting it with
+        backoff whether it crashed or stopped. Procrastinate stops a worker cleanly, with
+        no error, when a side task fails: its LISTEN connection could not be opened, say.
+        Only cancelling this task (`close`) ends it."""
+        delay = WORKER_RESTART_DELAY_SECONDS
         while True:
+            started = asyncio.get_running_loop().time()
             try:
                 await self._run_worker(wait=True, queues=[queue], concurrency=concurrency)
-                return
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("job worker for the %s queue stopped; restarting", queue)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 60.0)
+                logger.exception("job worker for the %s queue crashed; restarting", queue)
+            else:
+                logger.warning("job worker for the %s queue stopped; restarting", queue)
+            if asyncio.get_running_loop().time() - started >= _WORKER_RAN_A_WHILE_SECONDS:
+                delay = WORKER_RESTART_DELAY_SECONDS
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, _WORKER_RESTART_DELAY_MAX_SECONDS)
 
     async def _run_worker(self, *, wait: bool, queues: list[str] | None, concurrency: int) -> None:
         """`queues`: None for every queue."""

@@ -1,20 +1,26 @@
 """The Daraz (Bangladesh) merchant adapter."""
 
+import hashlib
+import logging
 import re
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
 import httpx
 
 from app.links import cookies
 from app.links.merchants import (
+    PAGE_KEY_PART,
     ConnectionExpired,
     CredentialForm,
     Credentials,
     GenerationFailed,
     Product,
+    Refresh,
     SessionCheckFailed,
 )
+
+logger = logging.getLogger(__name__)
 
 _SITE_HOSTS = frozenset({"daraz.com.bd", "www.daraz.com.bd"})
 _SHORT_HOSTS = frozenset({"s.daraz.com.bd", "c.daraz.com.bd"})
@@ -47,6 +53,35 @@ EXPIRED = (
     "the portal."
 )
 
+# Daraz's campaign and feature pages: one router page, which `wh_pid` names the page of.
+_PAGES_HOST = "pages.daraz.com.bd"
+# The page for sharing one person's freebie task (a Freebie link, see CONTEXT.md), as the
+# end of its `wh_pid`. The same feature's other pages (slash-choose) are not.
+_FREEBIE_SHARE_PAGE = "/slash/slash-share"
+
+# What a Page link's query carries besides the page and how it is displayed: who shared
+# it and where from. A clean URL has none of it. Names, and the starts of names.
+_PAGE_TRACKING = frozenset(
+    {
+        "spm",
+        "scm",
+        "exlaz",
+        "dsource",
+        "laz_share_info",
+        "laz_token",
+        "laz_trackid",
+        "mkttid",
+        "clicktrackinfo",
+    }
+)
+_PAGE_TRACKING_PREFIXES = ("sub_", "utm_")
+# The path every page is served from; `wh_pid` says which page.
+_PAGE_ROUTER_PATH = "/wow/gcp/route/daraz/bd/upr/router"
+# A page's name as `wh_pid` gives it: a path, like "/lazada/channel/bd/slash/slash-choose".
+_PAGE_NAME = re.compile(r"/[A-Za-z0-9._~/-]*[A-Za-z0-9._~-]/?")
+# The longest product key the database keeps (the `product_key` columns in app.models).
+_KEY_LIMIT = 100
+
 # The last path segment of a product page: "<name>-i<itemId>[-s<skuId>].html", where the
 # name may be empty.
 _PRODUCT_PAGE = re.compile(r"(?:^|-)i(\d+)(?:-s(\d+))?\.html$")
@@ -76,13 +111,26 @@ class DarazAdapter:
     test_product = _TEST_PRODUCT
 
     def matches(self, url: str) -> bool:
-        return _host(url) in _SITE_HOSTS | _SHORT_HOSTS
+        return _host(url) in _SITE_HOSTS | _SHORT_HOSTS | {_PAGES_HOST}
 
     def is_short_link(self, url: str) -> bool:
         return _host(url) in _SHORT_HOSTS
 
+    def is_freebie_link(self, url: str) -> bool:
+        # Only the page is looked at: the referral parameters these links carry
+        # (taskId, ownerId, laz_share_info) are on pages worth publishing too.
+        # Telegram marks "pages.daraz.com.bd/…" as a URL too.
+        url = url if "://" in url else "https://" + url
+        if _host(url) != _PAGES_HOST:
+            return False
+        pages = parse_qs(urlsplit(url).query).get("wh_pid", [])
+        return any(page.rstrip("/").endswith(_FREEBIE_SHARE_PAGE) for page in pages)
+
     def extract(self, url: str) -> Product | None:
-        if _host(url) not in _SITE_HOSTS:
+        host = _host(url)
+        if host == _PAGES_HOST:
+            return None if self.is_freebie_link(url) else _page(url)
+        if host not in _SITE_HOSTS:
             return None
         path = urlsplit(url).path
         found = _PRODUCT_PAGE.search(path.rsplit("/", 1)[-1])
@@ -96,7 +144,9 @@ class DarazAdapter:
         exported = cookies.parse_export(pasted, host=DASHBOARD_HOST, site=_SITE)
         return {"cookies": [c.to_json() for c in exported]}
 
-    async def generate(self, product: Product, credentials: Credentials) -> str:
+    async def generate(
+        self, product: Product, credentials: Credentials, *, refresh: Refresh | None = None
+    ) -> str:
         if self._http is None:
             raise RuntimeError("DarazAdapter needs an HTTP client to generate links")
         try:
@@ -112,6 +162,7 @@ class DarazAdapter:
             raise ConnectionExpired(EXPIRED)
         if not response.is_success:
             raise GenerationFailed(f"Daraz answered with an error ({response.status_code}).")
+        await _keep_cookies(response, refresh)
         try:
             answer = response.json()
         except ValueError:
@@ -125,7 +176,9 @@ class DarazAdapter:
             raise GenerationFailed("Daraz's answer had no affiliate link.")
         return link
 
-    async def check_session(self, credentials: Credentials) -> None:
+    async def check_session(
+        self, credentials: Credentials, *, refresh: Refresh | None = None
+    ) -> None:
         if self._http is None:
             raise RuntimeError("DarazAdapter needs an HTTP client to check sessions")
         try:
@@ -138,12 +191,42 @@ class DarazAdapter:
             raise ConnectionExpired(EXPIRED)
         if not response.is_success:
             raise SessionCheckFailed(f"Daraz answered with an error ({response.status_code})")
+        await _keep_cookies(response, refresh)
         try:
             answer = response.json()
         except ValueError:
             answer = None
         if not (isinstance(answer, dict) and answer.get("success") is True):
             raise SessionCheckFailed("Daraz's answer to the session check was not a success")
+
+
+def _page(url: str) -> Product | None:
+    """The page a Page link (CONTEXT.md) points to, which its `wh_pid` names: None unless
+    it has exactly one, that reads as a page's name. Its clean URL keeps the query as it
+    was written, in order, without the tracking: the page, and how the app displays it."""
+    parts = urlsplit(url)
+    named = parse_qs(parts.query).get("wh_pid", [])
+    if len(named) != 1 or not _PAGE_NAME.fullmatch(named[0]):
+        return None
+    name = named[0].rstrip("/")
+    kept = [
+        field
+        for field in parts.query.split("&")
+        if field and not _is_page_tracking(unquote(field.split("=", 1)[0]).lower())
+    ]
+    key = f"daraz:{PAGE_KEY_PART}:{name}"
+    if parts.path != _PAGE_ROUTER_PATH or len(key) > _KEY_LIMIT:
+        # A digest for a name that doesn't fit, and for a page behind another path: it
+        # may be another page, and must not share the first one's affiliate link.
+        digest = hashlib.sha256(f"{parts.path}?{name}".encode()).hexdigest()[:40]
+        key = f"daraz:{PAGE_KEY_PART}:sha256:{digest}"
+    return Product(
+        key=key, clean_url=urlunsplit(("https", _PAGES_HOST, parts.path, "&".join(kept), ""))
+    )
+
+
+def _is_page_tracking(name: str) -> bool:
+    return name in _PAGE_TRACKING or name.startswith(_PAGE_TRACKING_PREFIXES)
 
 
 def _dashboard_headers(credentials: Credentials) -> dict[str, str]:
@@ -154,6 +237,39 @@ def _dashboard_headers(credentials: Credentials) -> dict[str, str]:
         "Accept": "application/json",
         "Referer": f"https://{DASHBOARD_HOST}/",
     }
+
+
+async def _keep_cookies(response: httpx.Response, refresh: Refresh | None) -> None:
+    """Keep the cookies the dashboard set in this answer, as the operator's browser would:
+    a session whose stored cookies fall behind the dashboard's may be ended. Only for an
+    answer of the logged-in dashboard: one that asks to log in sets a logged-out
+    visitor's cookies, and an error page's are not the session's either."""
+    changes = cookies.parse_set_cookie(
+        response.headers.get_list("Set-Cookie"), host=DASHBOARD_HOST, site=_SITE
+    )
+    if not changes:
+        return
+    # Names and attributes (domain, lifetime…) only: the values are the operator's session.
+    logger.info(
+        "Daraz set cookies: %s",
+        ", ".join(
+            f"{set_.cookie.name} ({' '.join(set_.attributes) or 'no attributes'})"
+            for set_ in changes
+        ),
+    )
+    if refresh is None:
+        return
+
+    def with_these_set(credentials: Credentials) -> Credentials:
+        stored = [cookies.Cookie.from_json(c) for c in credentials["cookies"]]
+        kept = cookies.updated(stored, changes)
+        return {**credentials, "cookies": [c.to_json() for c in kept]}
+
+    try:
+        await refresh(with_these_set)
+    except Exception:
+        # The call to Daraz itself went well: its answer still counts.
+        logger.exception("cookies Daraz set could not be kept")
 
 
 def _asks_to_log_in(response: httpx.Response) -> bool:

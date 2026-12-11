@@ -2,8 +2,10 @@
 
 from collections.abc import Sequence
 
+from app.links.content import LocationKind
 from app.links.merchants import MerchantAdapter
 from app.links.pipeline import LinkResult, LinkStatus
+from app.links.social import is_email_link
 
 # Keep the summary well inside Telegram's 4096-character message limit.
 _MAX_LISTED = 10
@@ -24,6 +26,26 @@ def _listed(items: list[str]) -> list[str]:
     return lines
 
 
+def _social_removed(social: list[LinkResult]) -> str | None:
+    """The kinds present: "Removed 2 social media links, 1 @mention and 1 email address."."""
+    mentions = sum(1 for link in social if link.location.kind == LocationKind.MENTION)
+    emails = sum(
+        1
+        for link in social
+        if link.location.kind == LocationKind.EMAIL or is_email_link(link.original_url)
+    )
+    counted = [
+        (len(social) - mentions - emails, "social media link", "social media links"),
+        (mentions, "@mention", "@mentions"),
+        (emails, "email address", "email addresses"),
+    ]
+    parts = [f"{n} {one if n == 1 else many}" for n, one, many in counted if n]
+    if not parts:
+        return None
+    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"Removed {listed}."
+
+
 def _links(count: int) -> str:
     return f"{count} link{'s' if count != 1 else ''}"
 
@@ -41,7 +63,12 @@ def link_summary(links: Sequence[LinkResult], adapters: Sequence[MerchantAdapter
     converted) and its other links."""
     lines: list[str] = []
     for adapter in adapters:
-        mine = [link for link in links if link.merchant == adapter.id]
+        # A Freebie link taken out is not one of the merchant's links to publish.
+        mine = [
+            link
+            for link in links
+            if link.merchant == adapter.id and link.status != LinkStatus.FREEBIE
+        ]
         if not mine:
             continue
         products = [link for link in mine if link.is_product]
@@ -65,4 +92,12 @@ def link_summary(links: Sequence[LinkResult], adapters: Sequence[MerchantAdapter
     removed = sum(1 for link in links if link.status == LinkStatus.REMOVED)
     if removed:
         lines.append(f"Removed {removed} link{'s' if removed > 1 else ''} to the source channel.")
+    if social := _social_removed([link for link in links if link.status == LinkStatus.SOCIAL]):
+        lines.append(social)
+    freebies = sum(1 for link in links if link.status == LinkStatus.FREEBIE)
+    if freebies:
+        lines.append(
+            f"🎁 Removed {freebies} Freebie link{'s' if freebies > 1 else ''}: "
+            f"check the text around {'them' if freebies > 1 else 'it'}. Waits for you to publish."
+        )
     return lines
