@@ -72,7 +72,7 @@ def link_summary(links: Sequence[LinkResult], adapters: Sequence[MerchantAdapter
         lines.append(f"Removed {removed} link{'s' if removed > 1 else ''} to the source channel.")
     social = sum(1 for link in links if link.status == LinkStatus.SOCIAL)
     if social:
-        lines.append(f"Removed {social} WhatsApp or YouTube link{'s' if social > 1 else ''}.")
+        lines.append(f"Removed {social} social media link{'s' if social > 1 else ''}.")
     freebies = sum(1 for link in links if link.status == LinkStatus.FREEBIE)
     if freebies:
         lines.append(

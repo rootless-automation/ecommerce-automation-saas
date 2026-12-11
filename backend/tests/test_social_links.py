@@ -1,6 +1,7 @@
-"""Social links (`.scratch/social-links/` ticket 01, the term in CONTEXT.md): a link to
-WhatsApp or YouTube is taken out of every post, with its line when no other link is on
-it. It does not stop a draft from auto-publishing."""
+"""Social links (`.scratch/social-links/` tickets 01 and 02, the term in CONTEXT.md): a
+link to WhatsApp, YouTube, Facebook, Messenger, Instagram or TikTok is taken out of every
+post, with its line when no other link is on it. It does not stop a draft from
+auto-publishing."""
 
 import asyncio
 from typing import Any
@@ -81,7 +82,7 @@ async def test_promotion_lines_with_a_social_link_are_removed_whole(
         entity("url", expected, FAN),
         entity("bold", expected, "Limited stock"),
     ]
-    assert "Removed 2 WhatsApp or YouTube links." in lines(summary)
+    assert "Removed 2 social media links." in lines(summary)
 
 
 async def test_a_social_link_beside_another_link_leaves_the_rest_of_its_line(
@@ -94,7 +95,7 @@ async def test_a_social_link_beside_another_link_leaves_the_rest_of_its_line(
     )
 
     assert preview["text"] == f"Buy: {FAN} | Video:"
-    assert "Removed 1 WhatsApp or YouTube link." in lines(summary)
+    assert "Removed 1 social media link." in lines(summary)
 
 
 async def test_a_social_link_behind_text_takes_its_line_only_when_nothing_else_is_linked(
@@ -156,7 +157,7 @@ async def test_a_social_link_button_is_dropped(
     )
 
     assert preview["reply_markup"] == {"inline_keyboard": [[{"text": "Buy", "url": FAN}]]}
-    assert "Removed 1 WhatsApp or YouTube link." in lines(summary)
+    assert "Removed 1 social media link." in lines(summary)
 
 
 @pytest.mark.parametrize(
@@ -172,9 +173,26 @@ async def test_a_social_link_button_is_dropped(
         "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
         "https://youtu.be/dQw4w9WgXcQ",
         "youtu.be/dQw4w9WgXcQ",
+        "https://facebook.com/dealsbd",
+        "https://www.facebook.com/dealsbd/videos/123456789",
+        "https://m.facebook.com/groups/dealsbd",
+        "https://web.facebook.com/dealsbd",
+        "https://fb.com/dealsbd",
+        "https://fb.watch/abC123dEf/",
+        "https://fb.me/dealsbd",
+        "https://m.me/dealsbd",
+        "https://www.messenger.com/t/dealsbd",
+        "https://instagram.com/dealsbd",
+        "https://www.instagram.com/reel/C1a2B3c4D5e/",
+        "https://instagr.am/p/C1a2B3c4D5e/",
+        "https://ig.me/m/dealsbd",
+        "https://www.tiktok.com/@dealsbd/video/7300000000000000000",
+        "https://vm.tiktok.com/ZSabc123/",
+        "https://vt.tiktok.com/ZSabc123/",
+        "tiktok.com/@dealsbd",
     ],
 )
-async def test_every_whatsapp_and_youtube_address_is_a_social_link_known_without_fetching(
+async def test_every_social_media_address_is_a_social_link_known_without_fetching(
     operator: int,
     send_update: Webhook,
     run_jobs: RunJobs,
@@ -189,12 +207,19 @@ async def test_every_whatsapp_and_youtube_address_is_a_social_link_known_without
     )
 
     assert preview["text"] == f"Deal: {FAN}"
-    assert "Removed 1 WhatsApp or YouTube link." in lines(summary)
+    assert "Removed 1 social media link." in lines(summary)
     assert fake_web.requested == []
 
 
 @pytest.mark.parametrize(
-    "link", ["https://whatsapp.com.example.net/join", "https://notyoutube.com/watch"]
+    "link",
+    [
+        "https://whatsapp.com.example.net/join",
+        "https://notyoutube.com/watch",
+        "https://facebook.com.example.net/dealsbd",
+        "https://notfacebook.com/dealsbd",
+        "https://mytiktok.com/@dealsbd",
+    ],
 )
 async def test_lookalike_hosts_are_other_links(
     operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram, link: str
@@ -207,6 +232,78 @@ async def test_lookalike_hosts_are_other_links(
 
     assert preview["text"] == text
     assert "Other links: 1" in lines(summary)
+
+
+async def test_a_link_behind_bengali_text_to_facebook_takes_its_line(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    text = f"🔥 Fan 999৳ 👉 {FAN}\nভিডিও দেখুন\n✅ স্টক সীমিত"
+    entities = [
+        *urls(text, FAN),
+        entity("text_link", text, "ভিডিও দেখুন", url="https://fb.watch/abC123dEf/"),
+    ]
+
+    preview, summary = await forward(send_update, run_jobs, fake_telegram, text, entities)
+
+    expected = f"🔥 Fan 999৳ 👉 {FAN}\n✅ স্টক সীমিত"
+    assert preview["text"] == expected
+    assert preview["entities"] == [entity("url", expected, FAN)]
+    assert "Removed 1 social media link." in lines(summary)
+
+
+async def test_a_link_behind_bengali_text_beside_a_product_loses_only_its_link(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    text = "কিনুন এখানে | ভিডিও দেখুন"
+    entities = [
+        entity("text_link", text, "কিনুন এখানে", url=FAN),
+        entity("text_link", text, "ভিডিও দেখুন", url="https://www.tiktok.com/@dealsbd/video/1"),
+    ]
+
+    preview, _ = await forward(send_update, run_jobs, fake_telegram, text, entities)
+
+    assert preview["text"] == text
+    assert preview["entities"] == [entity("text_link", text, "কিনুন এখানে", url=FAN)]
+
+
+async def test_facebooks_link_wrapper_is_followed_to_a_product(
+    operator: int,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+    fake_telegram: FakeTelegram,
+    fake_web: FakeWeb,
+) -> None:
+    wrapped = "https://l.facebook.com/l.php?u=x"
+    fake_web.redirect(wrapped, FAN)
+    text = f"Deal: {wrapped}"
+
+    preview, summary = await forward(
+        send_update, run_jobs, fake_telegram, text, urls(text, wrapped)
+    )
+
+    # The wrapper gives way to the product's clean URL.
+    assert preview["text"] == f"Deal: {FAN}"
+    assert lines(summary)[0] == "Daraz ×1"
+    assert fake_web.requested == [wrapped]
+
+
+async def test_facebooks_link_wrapper_leading_to_facebook_is_removed(
+    operator: int,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+    fake_telegram: FakeTelegram,
+    fake_web: FakeWeb,
+) -> None:
+    wrapped = "https://lm.facebook.com/l.php?u=y"
+    fake_web.redirect(wrapped, "https://www.facebook.com/dealsbd")
+    text = f"Deal: {FAN}\nFollow us: {wrapped}"
+
+    preview, summary = await forward(
+        send_update, run_jobs, fake_telegram, text, urls(text, FAN, wrapped)
+    )
+
+    assert preview["text"] == f"Deal: {FAN}"
+    assert "Removed 1 social media link." in lines(summary)
 
 
 async def test_a_short_link_that_leads_to_youtube_is_removed(
@@ -225,7 +322,7 @@ async def test_a_short_link_that_leads_to_youtube_is_removed(
     )
 
     assert preview["text"] == f"Deal: {FAN}"
-    assert "Removed 1 WhatsApp or YouTube link." in lines(summary)
+    assert "Removed 1 social media link." in lines(summary)
 
 
 async def test_a_short_link_that_cannot_be_expanded_is_not_removed(
@@ -333,7 +430,7 @@ async def test_an_album_caption_loses_its_social_link_lines(
     [album] = [p for p in fake_telegram.posts("sendMediaGroup") if p["chat_id"] == MASTER]
     assert album["media"][0]["caption"] == f"Fan deal {FAN}"
     [summary] = fake_telegram.review_summaries()
-    assert "Removed 1 WhatsApp or YouTube link." in lines(summary)
+    assert "Removed 1 social media link." in lines(summary)
 
 
 async def test_a_post_with_media_keeps_it_when_its_only_text_was_a_social_link_line(
