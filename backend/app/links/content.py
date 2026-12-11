@@ -1,5 +1,6 @@
-"""Where links sit in a forwarded post: visible URLs and links behind text (Telegram
-entities) and URL buttons. Works on entities, never by re-parsing the text."""
+"""Where links sit in a forwarded post: visible URLs, links behind text, @mentions and
+email addresses (Telegram entities) and URL buttons. Works on entities, never by re-parsing
+the text."""
 
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -16,6 +17,8 @@ class LocationKind(StrEnum):
     TEXT_LINK = "text_link"
     # An @username in the text (a `mention` entity).
     MENTION = "mention"
+    # An email address in the text (an `email` entity).
+    EMAIL = "email"
     # A URL button.
     BUTTON = "button"
 
@@ -49,7 +52,7 @@ class Location:
 
 @dataclass(frozen=True)
 class FoundLink:
-    # As it appears in the post (a mention: "@username").
+    # As it appears in the post (a mention: "@username"; an email address as it is).
     url: str
     location: Location
 
@@ -61,7 +64,8 @@ def utf16_slice(text: str, offset: int, length: int) -> str:
 
 
 def find_links(content: ForwardedContent) -> list[FoundLink]:
-    """Every link and mention in the post, in reading order: the text, then the buttons."""
+    """Every link, mention and email address in the post, in reading order: the text,
+    then the buttons."""
     found: list[FoundLink] = []
     text = content.text or ""
     for e in sorted(content.entities, key=lambda e: (e["offset"], e["length"])):
@@ -73,6 +77,8 @@ def find_links(content: ForwardedContent) -> list[FoundLink]:
                 kind, url = LocationKind.TEXT_LINK, str(e["url"])
             case "mention":
                 kind, url = LocationKind.MENTION, utf16_slice(text, offset, length)
+            case "email":
+                kind, url = LocationKind.EMAIL, utf16_slice(text, offset, length)
             case _:
                 continue
         found.append(FoundLink(url, Location(kind, offset=offset, length=length)))
@@ -170,7 +176,7 @@ class Removal:
         return Location(location.kind, offset=start, length=end - start)
 
 
-_LINK_ENTITIES = frozenset({"url", "text_link", "mention"})
+_LINK_ENTITIES = frozenset({"url", "text_link", "mention", "email"})
 
 
 @dataclass(frozen=True)
@@ -216,15 +222,19 @@ def _lines_to_delete(
     return merged
 
 
+# Links whose text is the link itself: removing one deletes its text.
+_SHOWN = frozenset({LocationKind.TEXT, LocationKind.MENTION, LocationKind.EMAIL})
+
+
 def remove(
     content: ForwardedContent,
     locations: list[Location],
     *,
     whole_lines: Collection[Location] = (),
 ) -> Removal:
-    """Take links out of the post. A URL or mention shown in the text is deleted with the
-    spacing it leaves behind; a link behind text loses its link but keeps its text; a
-    button is dropped. A link also in `whole_lines` takes its whole line with it, text
+    """Take links out of the post. A URL, mention or email address shown in the text is
+    deleted with the spacing it leaves behind; a link behind text loses its link but keeps
+    its text; a button is dropped. A link also in `whole_lines` takes its whole line with it, text
     and all (every line, for a link behind text over several), when no link that stays
     is on that line. The remaining entities are moved to match."""
     text = _Text(content.text or "")
@@ -244,7 +254,7 @@ def remove(
     deletions: list[_Deletion] = []
     spans: list[_Lines | Location] = [
         *lines,
-        *(loc for loc in one_by_one if loc.kind in (LocationKind.TEXT, LocationKind.MENTION)),
+        *(loc for loc in one_by_one if loc.kind in _SHOWN),
     ]
     # From the end backwards, so the next span's offsets are still those of the original.
     for span in sorted(

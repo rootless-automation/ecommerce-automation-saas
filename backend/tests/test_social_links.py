@@ -1,7 +1,7 @@
-"""Social links (`.scratch/social-links/` tickets 01 and 02, the term in CONTEXT.md): a
-link to WhatsApp, YouTube, Facebook, Messenger, Instagram or TikTok is taken out of every
-post, with its line when no other link is on it. It does not stop a draft from
-auto-publishing."""
+"""Social links (`.scratch/social-links/` tickets 01 to 03, the term in CONTEXT.md): a
+link to WhatsApp, YouTube, Facebook, Messenger, Instagram, TikTok or Telegram, an @mention
+or an email address is taken out of every post, with its line when no other link is on
+it. It does not stop a draft from auto-publishing."""
 
 import asyncio
 from typing import Any
@@ -190,6 +190,15 @@ async def test_a_social_link_button_is_dropped(
         "https://vm.tiktok.com/ZSabc123/",
         "https://vt.tiktok.com/ZSabc123/",
         "tiktok.com/@dealsbd",
+        "https://t.me/+wz9P_iGoxNAwYjc9",
+        "https://t.me/joinchat/AbCdEf123",
+        "https://t.me/dealsbd",
+        "https://t.me/dealsbd/12",
+        "https://t.me/dealsbd_bot?start=x",
+        "t.me/dealsbd",
+        "https://telegram.me/dealsbd",
+        "https://telegram.dog/dealsbd",
+        "tg://resolve?domain=dealsbd",
     ],
 )
 async def test_every_social_media_address_is_a_social_link_known_without_fetching(
@@ -219,6 +228,7 @@ async def test_every_social_media_address_is_a_social_link_known_without_fetchin
         "https://facebook.com.example.net/dealsbd",
         "https://notfacebook.com/dealsbd",
         "https://mytiktok.com/@dealsbd",
+        "https://t.me.example.net/dealsbd",
     ],
 )
 async def test_lookalike_hosts_are_other_links(
@@ -450,3 +460,90 @@ async def test_a_post_with_media_keeps_it_when_its_only_text_was_a_social_link_l
     [photo] = [p for p in fake_telegram.posts("sendPhoto") if p["chat_id"] == MASTER]
     assert not photo.get("caption")
     assert len(fake_telegram.review_summaries()) == 1
+
+
+async def test_a_telegram_invite_line_is_removed_whole(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    invite = "https://t.me/+wz9P_iGoxNAwYjc9"
+    text = f"🔥 Fan 999৳ 👉 {FAN}\n📢 টেলিগ্রাম গ্রুপে জয়েন করুন: {invite}\n✅ স্টক সীমিত"
+
+    preview, summary = await forward(
+        send_update, run_jobs, fake_telegram, text, urls(text, FAN, invite)
+    )
+
+    assert preview["text"] == f"🔥 Fan 999৳ 👉 {FAN}\n✅ স্টক সীমিত"
+    assert "Removed 1 social media link." in lines(summary)
+
+
+async def test_a_mention_takes_its_line_only_when_nothing_else_is_linked(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    text = f"Fan 999৳ {FAN} @dealsbd\n📢 Follow us: @some_page_name\nLimited stock"
+    entities = [
+        *urls(text, FAN),
+        entity("mention", text, "@dealsbd"),
+        entity("mention", text, "@some_page_name"),
+    ]
+
+    preview, summary = await forward(send_update, run_jobs, fake_telegram, text, entities)
+
+    expected = f"Fan 999৳ {FAN}\nLimited stock"
+    assert preview["text"] == expected
+    assert preview["entities"] == [entity("url", expected, FAN)]
+    assert "Removed 2 @mentions." in lines(summary)
+
+
+async def test_email_address_lines_are_removed_whatever_the_domain(
+    operator: int, send_update: Webhook, run_jobs: RunJobs, fake_telegram: FakeTelegram
+) -> None:
+    text = (
+        f"Fan 999৳ {FAN}\n"
+        "📧 যোগাযোগ: deals.bd@gmail.com\n"
+        "Support: support@shop.com.bd\n"
+        "Or write to us\n"
+        "Limited stock"
+    )
+    entities = [
+        *urls(text, FAN),
+        entity("email", text, "deals.bd@gmail.com"),
+        entity("email", text, "support@shop.com.bd"),
+        entity("text_link", text, "write to us", url="mailto:deals.bd@gmail.com"),
+    ]
+
+    preview, summary = await forward(send_update, run_jobs, fake_telegram, text, entities)
+
+    assert preview["text"] == f"Fan 999৳ {FAN}\nLimited stock"
+    assert "Removed 3 email addresses." in lines(summary)
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        ([YOUTUBE, "@deals_admin"], "Removed 1 social media link and 1 @mention."),
+        (["@deals_admin", "a@shop.example"], "Removed 1 @mention and 1 email address."),
+        (
+            [YOUTUBE, WHATSAPP, "@deals_admin", "a@shop.example", "b@shop.example"],
+            "Removed 2 social media links, 1 @mention and 2 email addresses.",
+        ),
+    ],
+)
+async def test_the_summary_counts_each_kind_removed(
+    operator: int,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+    fake_telegram: FakeTelegram,
+    links: list[str],
+    expected: str,
+) -> None:
+    text = "\n".join([f"Deal: {FAN}", *(f"More: {link}" for link in links)])
+    kinds = {"@": "mention", "a": "email", "b": "email"}
+    entities = [
+        *urls(text, FAN),
+        *(entity(kinds.get(link[0], "url"), text, link) for link in links),
+    ]
+
+    preview, summary = await forward(send_update, run_jobs, fake_telegram, text, entities)
+
+    assert preview["text"] == f"Deal: {FAN}"
+    assert expected in lines(summary)
