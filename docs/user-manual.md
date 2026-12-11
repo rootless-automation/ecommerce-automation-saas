@@ -27,6 +27,7 @@ When one person does both, follow Part A and then Part B.
 | Cap auto-publishing with an hourly **auto-publish limit**, and catch up on posts missed during a restart | Works |
 | Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
 | Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
+| Convert **Shop links** (a seller's shop on Daraz, `www.daraz.com.bd/shop/<name>`) into your affiliate links, like product links. The link you publish opens the shop's home page | Works in tests; forward one real shop link before relying on it |
 | Remove **Freebie links** (Daraz's "help me get this for free" share page) from a post that also has a product or Page link, and hold its draft for you; skip a post with nothing else to convert, with a note in the master channel | Works in tests |
 | Remove **Social links** (WhatsApp, YouTube, Facebook, Messenger, Instagram, TikTok and Telegram links, @mentions and email addresses) from every post, with their line when nothing else on it is a link; auto-publishing is not affected | Works in tests |
 
@@ -420,9 +421,9 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 - Posts you forward by hand are never held as duplicates. A listened post with the same
   products as your forward is.
 - The products must match exactly. One product posted alone is not a duplicate of a
-  list that included it. Pages don't count: posts with no product link (a store or
-  campaign page only) are never duplicates, and a product posted with a campaign page
-  is a duplicate of the same product posted alone.
+  list that included it. Pages and shops don't count: posts with no product link (a shop or
+  campaign page only) are never duplicates, and a product posted with a shop or campaign
+  page is a duplicate of the same product posted alone.
 - An earlier post that failed to publish everywhere doesn't count: the next copy runs
   as normal.
 - Every copy starts the window again. A product that a channel reposts more often than

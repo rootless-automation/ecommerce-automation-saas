@@ -256,7 +256,7 @@ class _Router:
                 link,
                 status=LinkStatus.UNRESOLVED,
                 merchant=adapter.id,
-                error="not a product page",
+                error="not a product, page or shop",
             )
         return replace(
             link,

@@ -256,17 +256,19 @@ async def test_a_campaign_burst_gets_through_whole_and_within_telegrams_limits(
 
 
 # The mixed burst (`.scratch/freebie-links/` tickets 01, 03 and 04, `.scratch/social-links/`
-# tickets 01 to 03): of every ten posts, one has a product and a Freebie link in sight, one
-# a product and a Freebie link behind a short link, one only a Page link, one only a Freebie
-# link, and five a product with a Social link line: Facebook and TikTok behind Bengali text,
-# and in sight, by turns, WhatsApp or a Telegram invite, YouTube or an @mention, Instagram
-# or a Gmail address.
+# tickets 01 to 03, `.scratch/shop-links/` ticket 01): of every ten posts, one has a product
+# and a Freebie link in sight, one a product and a Freebie link behind a short link, one
+# only a Page link or, by turns, only a Shop link, one only a Freebie link, and five a
+# product with a Social link line: Facebook and TikTok behind Bengali text, and in sight,
+# by turns, WhatsApp or a Telegram invite, YouTube or an @mention, Instagram or a Gmail
+# address.
 _ROUTER = "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router"
 FREEBIE = (
     f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-share"
     "&taskId=54632759&ownerId=700555110010&dsource=share&sub_aff_id=social_share"
 )
 PAGES = 3
+SHOPS = 2
 FREEBIE_IN_SIGHT, FREEBIE_BEHIND_A_SHORT_LINK, PAGE_ONLY, FREEBIE_ONLY = 3, 6, 8, 9
 WHATSAPP_LINE, YOUTUBE_LINE, FACEBOOK_LINE, INSTAGRAM_LINE, TIKTOK_LINE = 1, 2, 4, 5, 7
 SOCIAL_LINES = (WHATSAPP_LINE, YOUTUBE_LINE, FACEBOOK_LINE, INSTAGRAM_LINE, TIKTOK_LINE)
@@ -309,6 +311,20 @@ def page(n: int, *, tracking: bool = True) -> str:
     return f"{clean}&spm=a2a0e.{n}&laz_token=t{n}&dsource=share" if tracking else clean
 
 
+def shop_only(n: int) -> bool:
+    """The post that would have only a Page link has only a Shop link, by turns."""
+    return n % 10 == PAGE_ONLY and (n // 10) % 2 == 1
+
+
+def shop(n: int, *, tracking: bool = True) -> str:
+    """One of two sellers' shops, as the nth post shares it: each with its own tracking,
+    which is not part of the shop."""
+    clean = f"https://www.daraz.com.bd/shop/burst-shop-{(n // 20) % SHOPS}"
+    if not tracking:
+        return clean
+    return f"{clean}?spm=a2a0e.{n}&laz_token=t{n}&exlaz=e_{n}&dsource=share&sub_id2={n}"
+
+
 def _text_post(n: int, text: str, *urls: str) -> tuple[FakePost, ...]:
     full = " ".join([text, *urls])
     links = [{"type": "url", "offset": full.index(url), "length": len(url)} for url in urls]
@@ -328,6 +344,8 @@ def mixed_post(n: int) -> tuple[FakePost, ...]:
         return _text_post(
             n, f"Deal {n}, and help me win:", product(n % PRODUCTS), freebie_short_link(n)
         )
+    if shop_only(n):
+        return _text_post(n, f"Shop {n}:", shop(n))
     if kind == PAGE_ONLY:
         return _text_post(n, f"Sale {n}:", page(n))
     if kind in SOCIAL_LINES:
@@ -352,7 +370,9 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     await listening_to_every_source(log_in, fake_mtproto, fake_telegram, fake_daraz)
     kinds = Counter(n % 10 for n in range(POSTS))
     with_freebie = kinds[FREEBIE_IN_SIGHT] + kinds[FREEBIE_BEHIND_A_SHORT_LINK]
-    page_posts, freebie_only = kinds[PAGE_ONLY], kinds[FREEBIE_ONLY]
+    shop_posts = sum(shop_only(n) for n in range(POSTS))
+    page_posts, freebie_only = kinds[PAGE_ONLY] - shop_posts, kinds[FREEBIE_ONLY]
+    assert shop_posts > SHOPS and page_posts > PAGES
     product_posts = [
         n
         for n in range(POSTS)
@@ -426,15 +446,15 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
         and r.payload.get("text", "").startswith("🎁 Skipped a post from ")
     ]
     assert len(notes) == freebie_only
-    # Published: the first post of each product, and every post with a Page link (the
-    # same page from several channels is not a Duplicate).
+    # Published: the first post of each product, and every post with a Page link or a
+    # Shop link (the same page or shop from several channels is not a Duplicate).
     to_destinations = [
         r
         for r in fake_telegram.requests
         if r.delivered and r.method.startswith("send") and r.payload.get("chat_id") in DESTINATIONS
     ]
     per_destination = Counter(r.payload["chat_id"] for r in to_destinations)
-    assert per_destination == dict.fromkeys(DESTINATIONS, len(products) + page_posts)
+    assert per_destination == dict.fromkeys(DESTINATIONS, len(products) + page_posts + shop_posts)
     sent = Counter((r.payload["chat_id"], _caption(r.payload)) for r in to_destinations)
     assert max(sent.values()) == 1
     # No Freebie link went anywhere, nor its short link, nor the text of a skipped post,
@@ -468,10 +488,16 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     page_captions = [c for (_, c) in sent if c.startswith("Sale ")]
     assert len(page_captions) == len(DESTINATIONS) * page_posts
     assert all("pages.daraz.com.bd" not in c and "s.daraz.com.bd/s." in c for c in page_captions)
-    # Daraz was asked once for each product and once for each page.
+    # So did Shop links.
+    shop_captions = [c for (_, c) in sent if c.startswith("Shop ")]
+    assert len(shop_captions) == len(DESTINATIONS) * shop_posts
+    assert all("/shop/" not in c and "s.daraz.com.bd/s." in c for c in shop_captions)
+    assert "exlaz" not in everything_sent
+    # Daraz was asked once for each product, once for each page and once for each shop.
     assert sorted(call.product_url for call in fake_daraz.calls) == sorted(
         [product(n) for n in products | held_products]
         + [page(n, tracking=False) for n in range(PAGES)]
+        + [shop(20 * n, tracking=False) for n in range(SHOPS)]
     )
     # Only the short links were fetched: a Freebie or Social link is known without
     # opening it.
@@ -481,7 +507,8 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     assert fake_telegram.rate_limited == []
     print(
         f"\nmixed burst: {POSTS} posts in {elapsed:.1f} s; {with_freebie} held with a "
-        f"Freebie link removed, {freebie_only} skipped, {page_posts} Page link posts and "
+        f"Freebie link removed, {freebie_only} skipped, {page_posts} Page link posts, "
+        f"{shop_posts} Shop link posts and "
         f"{len(products)} products published ({sum(kinds[k] for k in SOCIAL_LINES)} "
         f"posts with a Social link line), {duplicates} Duplicates held"
     )

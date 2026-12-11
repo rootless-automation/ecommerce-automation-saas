@@ -44,17 +44,21 @@ _Avoid_: Shop, store, platform
 The part of the system that knows how to recognize, clean, and convert one merchant's links.
 
 **Product key**:
-A merchant-qualified identifier of what a link points to: a product, e.g. `daraz:123456:789` or `cartup:8841`, or a page (see **Page link**), e.g. `daraz:page:/lazada/channel/bd/electronics-2024/electroSpace`.
+A merchant-qualified identifier of what a link points to: a product, e.g. `daraz:123456:789` or `cartup:8841`, a page (see **Page link**), e.g. `daraz:page:/lazada/channel/bd/electronics-2024/electroSpace`, or a shop (see **Shop link**), e.g. `daraz:shop:jamunaelectronics`.
 
 **Page link**:
 A link to one of a merchant's campaign or feature pages, not to a product: for Daraz, a page on `pages.daraz.com.bd`, which its `wh_pid` parameter names. It is converted into an **Affiliate link** like a product link, and one that can't be is a **Failed link**. Its **Clean URL** keeps the page and how it is displayed, without tracking. A page is not a product: Page links do not count when spotting a **Duplicate**. A **Freebie link** is not a Page link.
 _Avoid_: Campaign link, landing page
 
+**Shop link**:
+A link to one seller's shop on a merchant, not to a product: for Daraz, `www.daraz.com.bd/shop/<name>`. It is converted into an **Affiliate link** like a product link, and one that can't be is a **Failed link**. Its **Clean URL** is the shop's home page and nothing else: tracking is dropped, and so is a tab or section of the shop the link pointed into. One shop however its name is capitalised. A shop is not a product: Shop links do not count when spotting a **Duplicate**. A path deeper than the shop's home, and Daraz's search, category and brand pages, are not Shop links: they are Daraz links that name nothing to convert, published as they are.
+_Avoid_: Store link, seller link, merchant link (a **Merchant** is Daraz itself)
+
 **Affiliate link**:
 A merchant link that credits the operator for purchases.
 
 **Clean URL**:
-The URL of a merchant's product, or of a page (see **Page link**), with every tracking and affiliate parameter removed, so that it credits nobody.
+The URL of a merchant's product, of a page (see **Page link**) or of a shop (see **Shop link**), with every tracking and affiliate parameter removed, so that it credits nobody.
 
 **Other link**:
 Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops, and that is not a **Social link**. It is published as it is.
@@ -98,7 +102,7 @@ A **Draft** whose post someone edited in the **Master channel** while it was wai
 A **Draft** with no **Failed links**, whose text fits Telegram's length limit (shorter for a post with media), which is not a **Duplicate**, and which had no **Freebie link** removed. Only clean drafts auto-publish.
 
 **Duplicate**:
-A post picked up from a **Listened channel** whose set of product **Product keys** (pages do not count, see **Page link**) equals that of another post of the same operator that arrived within the **Duplicate window**. It becomes a **Draft** that waits for the operator, with a note naming the earlier post and what happened to it. A post forwarded by hand is never a Duplicate, but a later pickup can be a Duplicate of it. A post removed by a **Source deletion** is forgotten, so a corrected repost is not a Duplicate of it. See ADR-0008.
+A post picked up from a **Listened channel** whose set of product **Product keys** (pages and shops do not count, see **Page link** and **Shop link**) equals that of another post of the same operator that arrived within the **Duplicate window**. It becomes a **Draft** that waits for the operator, with a note naming the earlier post and what happened to it. A post forwarded by hand is never a Duplicate, but a later pickup can be a Duplicate of it. A post removed by a **Source deletion** is forgotten, so a corrected repost is not a Duplicate of it. See ADR-0008.
 _Avoid_: Repeat, repost (a **Re-forward** is the deliberate one)
 
 **Duplicate window**:
