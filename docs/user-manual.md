@@ -26,6 +26,9 @@ When one person does both, follow Part A and then Part B.
 | Choose an **approval mode** per listened channel and for your own forwards: review each draft, or auto-publish clean ones | Works |
 | Cap auto-publishing with an hourly **auto-publish limit**, and catch up on posts missed during a restart | Works |
 | Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
+| Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
+| Remove **Freebie links** (Daraz's "help me get this for free" share page) from a post that also has a product or Page link, and hold its draft for you; skip a post with nothing else to convert, with a note in the master channel | Works in tests |
+| Remove **Social links** (WhatsApp, YouTube, Facebook, Messenger, Instagram, TikTok and Telegram links, @mentions and email addresses) from every post, with their line when nothing else on it is a link; auto-publishing is not affected | Works in tests |
 
 A draft's post in your master channel shows it exactly as it will be published, with your
 affiliate links in it.
@@ -417,8 +420,9 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 - Posts you forward by hand are never held as duplicates. A listened post with the same
   products as your forward is.
 - The products must match exactly. One product posted alone is not a duplicate of a
-  list that included it. Posts with no product link (a store or campaign page only) are
-  never duplicates.
+  list that included it. Pages don't count: posts with no product link (a store or
+  campaign page only) are never duplicates, and a product posted with a campaign page
+  is a duplicate of the same product posted alone.
 - An earlier post that failed to publish everywhere doesn't count: the next copy runs
   as normal.
 - Every copy starts the window again. A product that a channel reposts more often than
@@ -436,6 +440,10 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 | A result with `✓`, `✗` or `?` per channel | A draft did not reach every channel. `?` means the post may have gone out; check the channel. |
 | A review summary starting `Auto-publish limit reached (200/h)` | The hourly limit was reached, so this draft waits for your review. |
 | A review summary starting `Same products as a post from <channel>, …` (or `as your forward`) | A duplicate: a post with the same products arrived within your duplicate window. Publish it or reject it. |
+| `🎁 Skipped a post from <channel>: it has only a Freebie link.` (or `a post you forwarded`), in the master channel | The post links to Daraz's page for sharing someone's freebie task and has no product or Page link to convert, so no draft was made of it. For a public channel the note links to the post. |
+| `Skipped a post from <channel>: nothing is left once its links are removed.` (or `a post you forwarded`), in the master channel | The post had only social media links, @mentions or email addresses (or links back to its source channel) and no photo or video, so once they were taken out there was nothing to publish. |
+| A review summary with `Removed 2 social media links, 1 @mention and 1 email address.` (only the kinds removed) | Links to WhatsApp (`wa.me`, `whatsapp.com`), YouTube (`youtube.com`, `youtu.be`), Facebook (`facebook.com`, `fb.com`, `fb.watch`, `fb.me`), Messenger (`m.me`, `messenger.com`), Instagram (`instagram.com`, `instagr.am`, `ig.me`), TikTok (`tiktok.com`) or Telegram (`t.me`, `telegram.me`, including invites like `t.me/+…`), @mentions such as `@some_page_name`, and email addresses of any domain were taken out, whether shown or hidden behind text (such as "ভিডিও দেখুন"), each with its line when no other link was on that line. A line that also has a product link keeps the product link. This does not hold the draft: in auto mode it publishes as usual. |
+| A review summary with `🎁 Removed 1 Freebie link: check the text around it. Waits for you to publish.` | The post's Freebie link was taken out and its product links kept. The words around the link stay, so read the post before you publish it: edit it in the master channel if a line no longer makes sense. It is never auto-published. |
 | `✏️ Edited by hand: it will be published exactly as it is now.` | Someone edited the post, and the system has the edit (B5). |
 
 With the master channel muted in Telegram, an auto-published post doesn't notify you.

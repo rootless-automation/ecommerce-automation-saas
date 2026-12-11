@@ -77,7 +77,8 @@ def _merchants_of(post: ChannelPost, adapters: Sequence[MerchantAdapter]) -> set
 
 
 def worth_forwarding(post: ChannelPost, forwarding: ForwardingSettings) -> bool:
-    """A post with a link of an enabled merchant, and not the bot's own."""
+    """A post with a link of an enabled merchant (a Freebie link is one: the bot decides
+    what becomes of its post), and not the bot's own."""
     if forwarding.bot_id in (post.sender_id, post.via_bot_id):
         return False
     return bool(_merchants_of(post, forwarding.adapters))

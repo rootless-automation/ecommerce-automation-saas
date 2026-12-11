@@ -44,19 +44,31 @@ _Avoid_: Shop, store, platform
 The part of the system that knows how to recognize, clean, and convert one merchant's links.
 
 **Product key**:
-A merchant-qualified product identifier, e.g. `daraz:123456:789` or `cartup:8841`.
+A merchant-qualified identifier of what a link points to: a product, e.g. `daraz:123456:789` or `cartup:8841`, or a page (see **Page link**), e.g. `daraz:page:/lazada/channel/bd/electronics-2024/electroSpace`.
+
+**Page link**:
+A link to one of a merchant's campaign or feature pages, not to a product: for Daraz, a page on `pages.daraz.com.bd`, which its `wh_pid` parameter names. It is converted into an **Affiliate link** like a product link, and one that can't be is a **Failed link**. Its **Clean URL** keeps the page and how it is displayed, without tracking. A page is not a product: Page links do not count when spotting a **Duplicate**. A **Freebie link** is not a Page link.
+_Avoid_: Campaign link, landing page
 
 **Affiliate link**:
 A merchant link that credits the operator for purchases.
 
 **Clean URL**:
-A merchant product URL with every tracking and affiliate parameter removed, so that it credits nobody.
+The URL of a merchant's product, or of a page (see **Page link**), with every tracking and affiliate parameter removed, so that it credits nobody.
 
 **Other link**:
-Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops or Telegram invites.
+Any link in a forwarded post that does not belong to a merchant enabled for the operator, such as other shops, and that is not a **Social link**. It is published as it is.
+
+**Social link**:
+A way to reach someone outside the post: a link to WhatsApp (a chat, group or channel: `wa.me`, `whatsapp.com`), YouTube (`youtube.com`, `youtu.be`), Facebook (`facebook.com`, `fb.com`, `fb.watch`, `fb.me`), Messenger (`m.me`, `messenger.com`), Instagram (`instagram.com`, `instagr.am`, `ig.me`) TikTok (`tiktok.com`) or Telegram (`t.me`, `telegram.me`, `telegram.dog`, `tg://`: invites, channels, groups, posts and bots), in sight, behind text or where a short link led; an @mention Telegram marks as one (text is never searched for `@`); or an email address, whatever its domain (shown, or a `mailto:` link). Facebook's wrapper for links leading off Facebook (`l.facebook.com`, `lm.facebook.com`) is not one: where it leads decides. It is taken out of every post, with its line when no other link is on it, and the **Review summary** says how many of each kind (social media links, @mentions, email addresses). It does not change whether a draft is a **Clean draft**. A post with no text or media left once its links are taken out is skipped, with a note in the **Master channel**. The list is fixed, not a setting, and has no exception for the operator's own channels. A link or mention of the post's own source channel is not counted as one, but is taken out the same way, line and all.
+_Avoid_: Promo link, blocked link, banned link
 
 **Failed link**:
 A merchant link the system could not turn into an affiliate link. The operator can retry it, publish with its clean URL, or reject the draft.
+
+**Freebie link**:
+A link to Daraz's page for sharing one person's freebie task (on `pages.daraz.com.bd`, with a `wh_pid` ending in `/slash/slash-share`), which asks readers to help that person, not to buy a product. A post that also has a product link or a **Page link** of an enabled merchant keeps them: its Freebie links are removed and its **Draft** waits for the operator, whatever the **Approval mode**, with a line in its **Review summary** saying so. Any other post with one is skipped whole, however it arrived: no **Draft** is made, its products are not remembered for spotting a **Duplicate**, and a message in the **Master channel** says a post was skipped and from where. A **Source edit** that adds one to a published post, or leaves only one, is not applied, with a note under the post in the **Master channel**. The rule is fixed, not a setting. Daraz's other pages on that host (campaign pages, the freebie chooser `slash-choose`) are not Freebie links.
+_Avoid_: Referral link, slash link, share link
 
 **Link generator**:
 The tool in a merchant's affiliate dashboard that turns a product URL into an affiliate link (the merchants call it "deep link generation").
@@ -83,10 +95,10 @@ A **Draft** that could not be posted because the operator has no usable **Master
 A **Draft** whose post someone edited in the **Master channel** while it was waiting for a decision. The edited post (text, formatting, replaced media) is published exactly as written: links are not converted again and the footer is not re-applied. Its **Failed link** choices are replaced by Publish now and Reject. Edits made in the Master channel after the decision are ignored. A hand edit blocks every later **Source edit**, before and after publishing, but not a **Source deletion**.
 
 **Clean draft**:
-A **Draft** with no **Failed links**, whose text fits Telegram's length limit (shorter for a post with media), and which is not a **Duplicate**. Only clean drafts auto-publish.
+A **Draft** with no **Failed links**, whose text fits Telegram's length limit (shorter for a post with media), which is not a **Duplicate**, and which had no **Freebie link** removed. Only clean drafts auto-publish.
 
 **Duplicate**:
-A post picked up from a **Listened channel** whose set of **Product keys** equals that of another post of the same operator that arrived within the **Duplicate window**. It becomes a **Draft** that waits for the operator, with a note naming the earlier post and what happened to it. A post forwarded by hand is never a Duplicate, but a later pickup can be a Duplicate of it. A post removed by a **Source deletion** is forgotten, so a corrected repost is not a Duplicate of it. See ADR-0008.
+A post picked up from a **Listened channel** whose set of product **Product keys** (pages do not count, see **Page link**) equals that of another post of the same operator that arrived within the **Duplicate window**. It becomes a **Draft** that waits for the operator, with a note naming the earlier post and what happened to it. A post forwarded by hand is never a Duplicate, but a later pickup can be a Duplicate of it. A post removed by a **Source deletion** is forgotten, so a corrected repost is not a Duplicate of it. See ADR-0008.
 _Avoid_: Repeat, repost (a **Re-forward** is the deliberate one)
 
 **Duplicate window**:
