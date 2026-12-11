@@ -34,3 +34,5 @@ In `tests/test_social_links.py`.
 - **Recognition:** the new hosts join `_SOCIAL_HOSTS` in `app/links/social.py`; `l.facebook.com` and `lm.facebook.com` are excluded (`_NOT_SOCIAL_HOSTS`), so the pipeline fetches them as it does any host it doesn't know.
 - **Summary:** `link_summary` says "Removed N social media link(s)."; `CONTEXT.md` and the user manual list the hosts.
 - **Tests:** `tests/test_social_links.py`: 17 new host shapes and 3 lookalikes as parameters, the Bengali "ভিডিও দেখুন" link on its own line and beside a product, and the wrapper leading to Daraz and to Facebook. Full suite: 578 passed.
+
+**2026-12-11 — burst.** The mixed burst (`tests/test_burst.py`, `pytest -m burst`) now has five Social link lines in every ten posts: WhatsApp, YouTube and Instagram in sight, "ভিডিও দেখুন" behind a `fb.watch` link and "টিকটকে ফলো করুন" behind a `vm.tiktok.com` link. 150 posts in 61.9 s; none of those lines or links reached any chat, no Social link was fetched; the other figures as before. The line's entity offset is now counted in UTF-16 (the WhatsApp line's `📢` had put it one unit early, which only passed because the URL parser strips the space).
