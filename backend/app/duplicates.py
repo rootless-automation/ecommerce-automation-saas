@@ -20,7 +20,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import publishing_settings
-from app.links.merchants import is_page_key
+from app.links.merchants import is_page_key, is_shop_key
 from app.links.pipeline import LinkResult
 from app.models import Draft, ListenedChannel, RememberedPost, User
 
@@ -59,12 +59,15 @@ def fingerprint(links: Iterable[LinkResult]) -> str | None:
     """One value for the post's set of products, whatever their order and however often
     each is linked. None for a post with no products: it is neither checked nor
     remembered. Links without a product key (unresolved, other, removed) add nothing, nor
-    do Page links: channels post the same campaign page with different deals."""
+    do Page links and Shop links: channels post the same campaign page, or the same shop,
+    with different deals."""
     keys = sorted(
         {
             link.product_key
             for link in links
-            if link.product_key and not is_page_key(link.product_key)
+            if link.product_key
+            and not is_page_key(link.product_key)
+            and not is_shop_key(link.product_key)
         }
     )
     if not keys:

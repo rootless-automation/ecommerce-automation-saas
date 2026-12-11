@@ -10,14 +10,17 @@ import httpx
 # The second part of the product key of a page (a Page link, CONTEXT.md), after the
 # merchant: "daraz:page:<the page's name>".
 PAGE_KEY_PART = "page"
+# The same for a seller's shop (a Shop link, CONTEXT.md): "daraz:shop:<the shop's name>".
+SHOP_KEY_PART = "shop"
 
 
 @dataclass(frozen=True)
 class Product:
-    """What a merchant link points to and can be converted for: a product, or a page
-    of the merchant's (a Page link)."""
+    """What a merchant link points to and can be converted for: a product, a page of
+    the merchant's (a Page link), or a seller's shop (a Shop link)."""
 
-    # The product key, e.g. "daraz:123456:789", or "daraz:page:<name>" for a page.
+    # The product key, e.g. "daraz:123456:789", "daraz:page:<name>" for a page, or
+    # "daraz:shop:<name>" for a shop.
     key: str
     # Its URL with every tracking and affiliate parameter removed.
     clean_url: str
@@ -26,6 +29,11 @@ class Product:
 def is_page_key(product_key: str) -> bool:
     """The product key of a page, not of a product."""
     return product_key.split(":")[1:2] == [PAGE_KEY_PART]
+
+
+def is_shop_key(product_key: str) -> bool:
+    """The product key of a shop, not of a product."""
+    return product_key.split(":")[1:2] == [SHOP_KEY_PART]
 
 
 @dataclass(frozen=True)
