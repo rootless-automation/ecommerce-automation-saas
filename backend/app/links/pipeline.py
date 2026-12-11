@@ -11,7 +11,7 @@ from app.links import telegram
 from app.links.content import FoundLink, Location, LocationKind, find_links, remove
 from app.links.expander import ExpansionError, LinkExpander
 from app.links.merchants import MerchantAdapter
-from app.links.social import is_social_link
+from app.links.social import is_email_link, is_social_link
 from app.telegram.updates import ForwardedContent, SourceChannel
 
 
@@ -29,13 +29,14 @@ class LinkStatus(StrEnum):
     UNRESOLVED = "unresolved"
     # Not a link of an enabled merchant: kept as it is.
     OTHER = "other"
-    # A link or mention pointing back to the source channel: taken out of the post.
+    # A link or mention pointing back to the source channel: taken out of the post, with
+    # its line when no other link is on it.
     REMOVED = "removed"
     # A Freebie link (CONTEXT.md): taken out of a post with something to convert; any
     # other post with one is skipped whole, and its links never stored.
     FREEBIE = "freebie"
-    # A Social link (CONTEXT.md): taken out of the post, with its line when no other link
-    # is on it.
+    # A Social link (CONTEXT.md), @mentions and email addresses included: taken out of the
+    # post, with its line when no other link is on it.
     SOCIAL = "social"
 
 
@@ -132,6 +133,8 @@ class Skip(StrEnum):
 
 
 _TAKEN_OUT = frozenset({LinkStatus.REMOVED, LinkStatus.FREEBIE, LinkStatus.SOCIAL})
+# Taken out with their lines when no link that stays is on them (a Freebie link alone).
+_WITH_THEIR_LINES = frozenset({LinkStatus.REMOVED, LinkStatus.SOCIAL})
 
 
 @dataclass(frozen=True)
@@ -173,7 +176,7 @@ class ProcessedPost:
 
 def _absolute(url: str) -> str:
     """Telegram marks "daraz.com.bd/…" as a URL too; give it a scheme to parse it."""
-    return url if "://" in url else "https://" + url
+    return url if "://" in url or is_email_link(url) else "https://" + url
 
 
 async def process(
@@ -183,16 +186,16 @@ async def process(
     expander: LinkExpander,
 ) -> ProcessedPost:
     """Find every link in the post and work out what each one is; take out those that
-    point back to the source channel, the Social links (with their lines when nothing else
-    is linked there), and the Freebie links of a post with something to convert
+    point back to the source channel and the Social links (each with its line when nothing
+    else is linked there), and the Freebie links of a post with something to convert
     (`ProcessedPost.skip`). Links are looked at concurrently."""
     router = _Router(adapters, expander, content.source_channel)
     classified = await asyncio.gather(*(router.classify(f) for f in find_links(content)))
-    links = [link for link in classified if link is not None]
+    links = list(classified)
     removal = remove(
         content,
         [link.location for link in links if link.status in _TAKEN_OUT],
-        whole_lines=[link.location for link in links if link.status == LinkStatus.SOCIAL],
+        whole_lines=[link.location for link in links if link.status in _WITH_THEIR_LINES],
     )
     return ProcessedPost(
         removal.content,
@@ -211,13 +214,14 @@ class _Router:
     expander: LinkExpander
     source: SourceChannel | None
 
-    async def classify(self, found: FoundLink) -> LinkResult | None:
+    async def classify(self, found: FoundLink) -> LinkResult:
         link = LinkResult(found.location, found.url, LinkStatus.OTHER)
         if found.location.kind == LocationKind.MENTION:
             if self.source is not None and telegram.mentions(found.url, self.source):
                 return replace(link, status=LinkStatus.REMOVED)
-            # Mentions of anyone else are not links.
-            return None
+            return replace(link, status=LinkStatus.SOCIAL)
+        if found.location.kind == LocationKind.EMAIL:
+            return replace(link, status=LinkStatus.SOCIAL)
         url = _absolute(found.url)
         adapter = self._adapter(url)
         if not self._understood(url):
@@ -270,12 +274,8 @@ class _Router:
 
     def _understood(self, url: str) -> bool:
         """The URL says what it is without being fetched: a merchant's page (not a short
-        link), a Freebie link, a Social link, or a Telegram link."""
-        if (
-            telegram.is_telegram_link(url)
-            or self._freebie_adapter(url) is not None
-            or is_social_link(url)
-        ):
+        link), a Freebie link, or a Social link (Telegram links included)."""
+        if self._freebie_adapter(url) is not None or is_social_link(url):
             return True
         adapter = self._adapter(url)
         return adapter is not None and not adapter.is_short_link(url)

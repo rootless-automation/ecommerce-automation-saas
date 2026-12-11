@@ -22,7 +22,7 @@ SHOP_BUTTONS = {
     "inline_keyboard": [
         [{"text": "Buy now", "url": "https://othershop.example/item/123"}],
         [
-            {"text": "More deals", "url": "https://t.me/deals_master"},
+            {"text": "More deals", "url": "https://othershop.example/deals"},
             # Another bot's button: it would do nothing once republished by this bot.
             {"text": "Vote", "callback_data": "vote:1"},
         ],
@@ -31,7 +31,7 @@ SHOP_BUTTONS = {
 URL_BUTTONS = {
     "inline_keyboard": [
         [{"text": "Buy now", "url": "https://othershop.example/item/123"}],
-        [{"text": "More deals", "url": "https://t.me/deals_master"}],
+        [{"text": "More deals", "url": "https://othershop.example/deals"}],
     ]
 }
 

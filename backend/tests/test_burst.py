@@ -256,10 +256,11 @@ async def test_a_campaign_burst_gets_through_whole_and_within_telegrams_limits(
 
 
 # The mixed burst (`.scratch/freebie-links/` tickets 01, 03 and 04, `.scratch/social-links/`
-# tickets 01 and 02): of every ten posts, one has a product and a Freebie link in sight, one
+# tickets 01 to 03): of every ten posts, one has a product and a Freebie link in sight, one
 # a product and a Freebie link behind a short link, one only a Page link, one only a Freebie
-# link, and five a product with a Social link line: WhatsApp, YouTube and Instagram in
-# sight, Facebook and TikTok behind Bengali text.
+# link, and five a product with a Social link line: Facebook and TikTok behind Bengali text,
+# and in sight, by turns, WhatsApp or a Telegram invite, YouTube or an @mention, Instagram
+# or a Gmail address.
 _ROUTER = "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router"
 FREEBIE = (
     f"{_ROUTER}?hybrid=1&wh_pid=%2Flazada%2Fchannel%2Fbd%2Fslash%2Fslash-share"
@@ -273,20 +274,27 @@ SOCIAL_LINES = (WHATSAPP_LINE, YOUTUBE_LINE, FACEBOOK_LINE, INSTAGRAM_LINE, TIKT
 
 def social_line(n: int) -> tuple[str, dict[str, Any]]:
     """The nth post's Social link line, and the link's entity (its offset within the
-    line)."""
-    kind = n % 10
+    line). Three kinds take turns by tens of posts."""
+    kind, by_turns = n % 10, (n // 10) % 2 == 1
     if kind == FACEBOOK_LINE:
         line = "🎥 ভিডিও দেখুন"
         return line, entity("text_link", line, "ভিডিও দেখুন", url=f"https://fb.watch/v{n}/")
     if kind == TIKTOK_LINE:
         line = "👉 টিকটকে ফলো করুন"
         return line, entity("text_link", line, "ফলো করুন", url=f"https://vm.tiktok.com/Z{n}/")
-    if kind == WHATSAPP_LINE:
-        line = f"📢 Join our WhatsApp: https://chat.whatsapp.com/Src{n}"
-    elif kind == YOUTUBE_LINE:
-        line = f"▶️ Watch the review: https://youtu.be/v{n}"
-    else:
-        line = f"📸 Instagram: https://www.instagram.com/src{n}"
+    if kind == YOUTUBE_LINE and by_turns:
+        line = f"👤 Admin: @burst_admin{n}"
+        return line, entity("mention", line, f"@burst_admin{n}")
+    if kind == INSTAGRAM_LINE and by_turns:
+        line = f"📧 যোগাযোগ: burst{n}@gmail.com"
+        return line, entity("email", line, f"burst{n}@gmail.com")
+    in_sight = {
+        (WHATSAPP_LINE, False): f"📢 Join our WhatsApp: https://chat.whatsapp.com/Src{n}",
+        (WHATSAPP_LINE, True): f"📢 টেলিগ্রাম গ্রুপে জয়েন করুন: https://t.me/+burstInvite{n}",
+        (YOUTUBE_LINE, False): f"▶️ Watch the review: https://youtu.be/v{n}",
+        (INSTAGRAM_LINE, False): f"📸 Instagram: https://www.instagram.com/src{n}",
+    }
+    line = in_sight[(kind, by_turns)]
     return line, entity("url", line, line[line.index("https://") :])
 
 
@@ -441,10 +449,15 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
         "fb.watch",
         "instagram.com",
         "tiktok.com",
+        "t.me/+burstInvite",
+        "burst_admin",
+        "@gmail.com",
         "Join our WhatsApp",
         "Watch the review",
         "ভিডিও দেখুন",
         "টিকটকে ফলো করুন",
+        "টেলিগ্রাম গ্রুপে জয়েন করুন",
+        "যোগাযোগ",
     ):
         assert forbidden not in everything_sent
     assert not [

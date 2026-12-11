@@ -2,8 +2,10 @@
 
 from collections.abc import Sequence
 
+from app.links.content import LocationKind
 from app.links.merchants import MerchantAdapter
 from app.links.pipeline import LinkResult, LinkStatus
+from app.links.social import is_email_link
 
 # Keep the summary well inside Telegram's 4096-character message limit.
 _MAX_LISTED = 10
@@ -22,6 +24,26 @@ def _listed(items: list[str]) -> list[str]:
     if len(items) > _MAX_LISTED:
         lines.append(f"• … and {len(items) - _MAX_LISTED} more")
     return lines
+
+
+def _social_removed(social: list[LinkResult]) -> str | None:
+    """The kinds present: "Removed 2 social media links, 1 @mention and 1 email address."."""
+    mentions = sum(1 for link in social if link.location.kind == LocationKind.MENTION)
+    emails = sum(
+        1
+        for link in social
+        if link.location.kind == LocationKind.EMAIL or is_email_link(link.original_url)
+    )
+    counted = [
+        (len(social) - mentions - emails, "social media link", "social media links"),
+        (mentions, "@mention", "@mentions"),
+        (emails, "email address", "email addresses"),
+    ]
+    parts = [f"{n} {one if n == 1 else many}" for n, one, many in counted if n]
+    if not parts:
+        return None
+    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return f"Removed {listed}."
 
 
 def _links(count: int) -> str:
@@ -70,9 +92,8 @@ def link_summary(links: Sequence[LinkResult], adapters: Sequence[MerchantAdapter
     removed = sum(1 for link in links if link.status == LinkStatus.REMOVED)
     if removed:
         lines.append(f"Removed {removed} link{'s' if removed > 1 else ''} to the source channel.")
-    social = sum(1 for link in links if link.status == LinkStatus.SOCIAL)
-    if social:
-        lines.append(f"Removed {social} social media link{'s' if social > 1 else ''}.")
+    if social := _social_removed([link for link in links if link.status == LinkStatus.SOCIAL]):
+        lines.append(social)
     freebies = sum(1 for link in links if link.status == LinkStatus.FREEBIE)
     if freebies:
         lines.append(
