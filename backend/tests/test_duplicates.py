@@ -342,6 +342,40 @@ async def test_a_copy_converting_while_the_waiting_post_is_decided_is_held(
     )
 
 
+async def test_a_summary_sent_a_moment_before_its_draft_is_ready_is_redrawn_too(
+    log_in: LogIn,
+    fake_mtproto: FakeMtproto,
+    fake_telegram: FakeTelegram,
+    fake_daraz: FakeDaraz,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+    app: FastAPI,
+) -> None:
+    await two_channels(log_in, fake_mtproto, fake_telegram, fake_daraz, deals_bd="manual")
+    await fake_mtproto.post(DEALS_BD, deal(10, "Air fryer deal", AIR_FRYER))
+    await fake_mtproto.post(DEALS_BD, deal(11, "Air fryer deal", AIR_FRYER))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    first, second = summaries(fake_telegram)
+    await press(send_update, first, "Reject", presser=OPERATOR_TELEGRAM_ID)
+
+    # The note job reaches the other copy between its summary and its becoming ready.
+    async with app.state.sessionmaker() as db:
+        waiting = (await db.scalars(select(Draft))).one()
+        waiting.status = "converting"
+        user_id = waiting.user_id
+        mark = await db.scalar(select(RememberedPost.fingerprint).limit(1))
+        await db.commit()
+        assert mark is not None
+        await duplicates.renote(db, app.state.jobs, duplicates.Deal(user_id, mark))
+        waiting.status = "ready"
+        await db.commit()
+    await run_jobs()
+
+    assert text_now(fake_telegram, second).startswith(
+        "Same products as a post from Deals BD, rejected at"
+    )
+
+
 async def test_a_rejected_post_still_counts_and_the_note_says_so(
     log_in: LogIn,
     fake_mtproto: FakeMtproto,

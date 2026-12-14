@@ -207,6 +207,8 @@ async def decided(jobs: Jobs, deal: "Deal | None") -> None:
 
 @tasks.task(name="renote_duplicates", pass_context=True)
 async def renote_job(context: procrastinate.JobContext, user_id: str, fingerprint: str) -> None:
+    """Bring the duplicate notes of the operator's waiting drafts with these products up
+    to date (`renote`)."""
     dependencies = context.additional_context
     sessionmaker: async_sessionmaker[AsyncSession] = dependencies["sessionmaker"]
     async with sessionmaker() as db:
@@ -244,7 +246,9 @@ async def renote(db: AsyncSession, jobs: Jobs, deal: "Deal") -> None:
             draft.review_note = _with_note(draft.review_note, None)
             draft.duplicate = False
         changed = before != (draft.review_note, draft.duplicate)
-        shown = draft.status == "ready" and draft.summary_message_id is not None
+        # Whatever its status: a summary is sent a moment before its draft is ready, and
+        # the redraw waits for the job that is showing the draft (the draft's job lock).
+        shown = draft.summary_message_id is not None
         await db.commit()
         if changed and shown:
             await jobs.defer_redraw_summary(draft.id)
