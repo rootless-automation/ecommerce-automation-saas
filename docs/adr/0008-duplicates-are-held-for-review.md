@@ -1,5 +1,5 @@
 ---
-Status: accepted (2026-12-06). To build: `.scratch/duplicates/`. Changes ADR-0001's "no duplicate-content or product-key check runs across drafts" for posts picked up from listened channels.
+Status: accepted (2026-12-06). To build: `.scratch/duplicates/`. Changes ADR-0001's "no duplicate-content or product-key check runs across drafts" for posts picked up from listened channels. Changed by ADR-0011 (2026-12-14): a waiting earlier post no longer counts, the window runs from the decision, and only a decided copy starts it again.
 ---
 
 # A listened post with the same products as a recent one is held for review
