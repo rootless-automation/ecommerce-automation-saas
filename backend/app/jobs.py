@@ -323,6 +323,16 @@ class Jobs:
                 **_draft_lock(draft_id),
             ).defer_async(draft_id=str(draft_id))
 
+    async def defer_renote_duplicates(self, user_id: uuid.UUID, fingerprint: str) -> None:
+        """Bring the duplicate notes of the operator's waiting drafts with these products
+        up to date (app.duplicates). One waiting job per deal: it reads what is true when
+        it runs."""
+        with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+            await self._app.configure_task(
+                "renote_duplicates",
+                queueing_lock=f"renote_duplicates:{user_id}:{fingerprint}",
+            ).defer_async(user_id=str(user_id), fingerprint=fingerprint)
+
     async def defer_edit_message(self, chat_id: int, message_id: int, text: str) -> None:
         await self._app.configure_task("edit_message").defer_async(
             chat_id=chat_id, message_id=message_id, text=text

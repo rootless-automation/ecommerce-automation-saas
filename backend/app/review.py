@@ -521,7 +521,12 @@ async def _auto_publish(
     of what), and no Freebie link taken out (its summary line says so); and under the operator's
     auto-publish limit (over it, the draft is Manual, with a note). Only before it was
     ever shown (a draft retried from review stays in review). False when it goes to
-    review."""
+    review.
+
+    Whether it is a Duplicate is asked again here (ADR-0011): a post with the same
+    products may have been decided, or have started publishing, since its links were
+    processed. From that check until publishing starts the operator's row stays locked,
+    so of several copies one publishes."""
     if (
         draft.approval_mode != ApprovalMode.AUTO_WHEN_CLEAN
         or failed
@@ -536,12 +541,20 @@ async def _auto_publish(
     if not await publishing.has_channels(session, draft.user_id):
         logger.info("auto mode, but no destination channels: shown for review")
         return False
+    if await duplicates.already_decided(session, draft):
+        # Committed now, as below: before a slot of the limit is taken.
+        await session.commit()
+        await session.refresh(draft, with_for_update=True)
+        logger.info("its products were decided meanwhile: shown for review")
+        return False
     reached = await publishing_settings.take_auto_publish_slot(
         session, draft.user_id, window=limit_window
     )
     if reached is not None:
         draft.approval_mode = ApprovalMode.MANUAL
-        draft.review_note = f"Auto-publish limit reached ({reached.limit}/h)"
+        limit_note = f"Auto-publish limit reached ({reached.limit}/h)"
+        # Under the duplicate note of a hand forward, which doesn't hold it.
+        draft.review_note = "\n".join(filter(None, [draft.review_note, limit_note]))
         # Committed now: the operator's lock isn't held while the preview is sent.
         await session.commit()
         await session.refresh(draft, with_for_update=True)
@@ -553,6 +566,7 @@ async def _auto_publish(
         await session.refresh(draft, with_for_update=True)
         logger.info("auto mode, but no destination channels: shown for review")
         return False
+    deal = await duplicates.take(session, draft)
     title = await _listened_title(session, draft)
     draft.auto_published_from = title if title is not None else "your forward"
     if draft.ack_message_id is not None:
@@ -565,6 +579,7 @@ async def _auto_publish(
     await session.commit()
     # If this is lost, startup and /tick queue publishing again (resume_interrupted).
     await jobs.defer_publish(draft.id)
+    await duplicates.decided(jobs, deal)
     logger.info("auto-publishing")
     return True
 
@@ -659,8 +674,10 @@ async def _act(db: AsyncSession, jobs: Jobs, press: ButtonPress) -> str:
             if not await publishing.start(db, draft):
                 await db.rollback()
                 return NO_CHANNELS
+            deal = await duplicates.take(db, draft)
             await db.commit()
             await jobs.defer_publish(draft.id, announce=True)
+            await duplicates.decided(jobs, deal)
             logger.info("publish approved")
             return PUBLISHING_NOTICE
         if action == RETRY:
@@ -674,11 +691,12 @@ async def _act(db: AsyncSession, jobs: Jobs, press: ButtonPress) -> str:
             logger.info("retry requested")
             return RETRYING_NOTICE
         chat_id, summary_message_id = draft.review_chat_id, draft.summary_message_id
-        await duplicates.settle(db, draft.id, duplicates.Outcome.REJECTED)
+        deal = await duplicates.settle(db, draft.id, duplicates.Outcome.REJECTED)
         await db.delete(draft)
         await db.commit()
         if summary_message_id is not None and chat_id is not None:
             await jobs.defer_edit_message(chat_id, summary_message_id, REJECTED_SUMMARY)
+        await duplicates.decided(jobs, deal)
         with log_context(status=drafts.DraftStatus.REJECTED):
             logger.info("draft finished")
         return REJECTED_NOTICE
@@ -762,8 +780,10 @@ def _same_post(a: ForwardedContent, b: ForwardedContent) -> bool:
 
 @tasks.task(name="redraw_summary", pass_context=True)
 async def redraw_summary_job(context: procrastinate.JobContext, draft_id: str) -> None:
-    """Show under a hand-edited draft's post that it was edited, with Publish now and
-    Reject (its failed-link choices no longer apply)."""
+    """Show a waiting draft's review summary as it stands now: under a hand-edited
+    draft's post that it was edited, with Publish now and Reject (its failed-link choices
+    no longer apply); under any other, its note as it is now (a post with the same
+    products was decided, app.duplicates.renote) above its links, buttons unchanged."""
     dependencies = context.additional_context
     sessionmaker: async_sessionmaker[AsyncSession] = dependencies["sessionmaker"]
     telegram: TelegramClient = dependencies["telegram"]
@@ -772,10 +792,15 @@ async def redraw_summary_job(context: procrastinate.JobContext, draft_id: str) -
         if (
             draft is None
             or draft.status != drafts.DraftStatus.READY
-            or not draft.hand_edited
             or draft.summary_message_id is None
         ):
             return
         with log_context(operator_id=draft.user_id, draft_id=draft_id):
-            lines = [*await _heading(db, draft), HAND_EDITED]
-            await _edit_summary(telegram, draft, lines, failed_links=False)
+            if draft.hand_edited:
+                lines = [*await _heading(db, draft), HAND_EDITED]
+                await _edit_summary(telegram, draft, lines, failed_links=False)
+                return
+            links = await link_results(db, draft.id)
+            adapters = enabled_adapters(dependencies["merchant_http"])
+            lines = [*await _heading(db, draft), *link_summary(links, adapters)]
+            await _edit_summary(telegram, draft, lines, failed_links=has_failed_links(links))
