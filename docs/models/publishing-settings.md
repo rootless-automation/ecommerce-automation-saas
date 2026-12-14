@@ -17,7 +17,7 @@ An operator's publishing settings. No row means every default.
 | `manual_forward_approval_mode` | varchar(32) | default `manual` | `ApprovalMode` for posts forwarded by hand |
 | `catch_up_minutes` | int | default 30 | Catch-up picks up missed posts at most this old |
 | `auto_publish_limit` | int | null, default 200 | Drafts auto-published per rolling hour; null means no limit |
-| `duplicate_window_hours` | int | null, default 24 | The duplicate window (ADR-0008): a listened post with the same products as one that arrived within this many hours is a Duplicate; null switches the check off (`backend/app/duplicates.py` `spot`) |
+| `duplicate_window_hours` | int | null, default 24 | The duplicate window (ADR-0008, ADR-0011): a listened post with the same products as one published or rejected within this many hours is a Duplicate; null switches the check off (`backend/app/duplicates.py` `_decided`) |
 | `updated_at` | timestamptz | default now, updated on change | |
 
 ## Relationships
