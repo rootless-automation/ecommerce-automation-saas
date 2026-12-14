@@ -24,7 +24,7 @@ from tests.fake_mtproto import FakeMtproto, FakePost
 from tests.fake_telegram import FakeTelegram, SentRequest
 from tests.fake_web import FakeWeb
 from tests.review_helpers import buttons, messages_in, operator_with_channels
-from tests.test_auto_publish import published_to, with_destinations
+from tests.test_auto_publish import DESTINATIONS, published_to, with_destinations
 from tests.test_daraz_expiry import SESSION, connect
 from tests.test_listened_posts import DEALS_BD, GADGET_DEALS, deliver, listening
 from tests.updates import entity, forwarded_album, forwarded_post
@@ -425,20 +425,24 @@ async def test_a_post_with_a_removed_freebie_link_counts_for_spotting_duplicates
         DEALS_BD, channel_post(10, "Air fryer, and help me", AIR_FRYER, FREEBIE)
     )
     await deliver(fake_mtproto, send_update, run_jobs)
-    # The same product on its own is a Duplicate of it, and waits too.
+    # The same product on its own: a waiting post blocks nothing (ADR-0011), so it is
+    # published, and the waiting one says so.
     await fake_mtproto.post(GADGET_DEALS, channel_post(20, "Air fryer deal", AIR_FRYER))
     await deliver(fake_mtproto, send_update, run_jobs)
-    # And again with another Freebie link: both notes.
+    # And again with another Freebie link: a Duplicate of the published one, both notes.
     await fake_mtproto.post(
         GADGET_DEALS, channel_post(21, "Air fryer, help me", AIR_FRYER, FREEBIE + "&taskId=2")
     )
     await deliver(fake_mtproto, send_update, run_jobs)
 
-    assert published_to(fake_telegram) == []
-    first, second, third = fake_telegram.review_summaries()
+    assert len(published_to(fake_telegram)) == len(DESTINATIONS)
+    first, first_redrawn, third = fake_telegram.review_summaries()
     assert REMOVED_ONE in first.payload["text"].split("\n")
-    assert second.payload["text"].startswith("Same products as a post from Deals BD, waiting since")
-    assert REMOVED_ONE not in second.payload["text"].split("\n")
+    assert not first.payload["text"].startswith("Same products as")
+    published = "Same products as a post from Gadget Deals, published at"
+    assert first_redrawn.method == "editMessageText"
+    assert first_redrawn.payload["text"].startswith(published)
+    assert REMOVED_ONE in first_redrawn.payload["text"].split("\n")
     third_lines = third.payload["text"].split("\n")
-    assert third_lines[0].startswith("Same products as a post from Gadget Deals, waiting since")
+    assert third_lines[0].startswith(published)
     assert REMOVED_ONE in third_lines
