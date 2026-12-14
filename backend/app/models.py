@@ -125,13 +125,15 @@ class Draft(Base):
     # Set when the draft starts auto-publishing, without review: where it came from, as
     # its result line names it (the listened channel's title then, or "your forward").
     auto_published_from: Mapped[str | None] = mapped_column(String(255))
-    # A line for the top of the review summary: why an auto draft waits for review.
+    # Lines for the top of the review summary: that a post with the same products was
+    # decided (app.duplicates), and why an auto draft waits for review.
     review_note: Mapped[str | None] = mapped_column(String(255))
     # Someone edited the draft's post in the master channel while it waited: the edited
     # post (`publishable_content`) is published as it is, and its links aren't retried.
     hand_edited: Mapped[bool] = mapped_column(Boolean, server_default=false())
-    # A Duplicate (ADR-0008): a listened post with the same products as a recent one. Not
-    # a clean draft, so it never auto-publishes; `review_note` names the earlier post.
+    # A Duplicate (ADR-0008, ADR-0011): a listened post with the same products as one
+    # decided recently. Not a clean draft, so it never auto-publishes; `review_note`
+    # names the decided post.
     duplicate: Mapped[bool] = mapped_column(Boolean, server_default=false())
     # The message under the preview with the review buttons, edited with the result.
     summary_message_id: Mapped[int | None] = mapped_column(BigInteger)
@@ -511,11 +513,12 @@ class RememberedPost(Base):
     )
     # The listened channel's title when the post was picked up; null for a hand forward.
     source: Mapped[str | None] = mapped_column(String(255))
-    # When the post's draft was recorded: the duplicate window runs from here.
+    # When the post's draft was recorded.
     arrived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # app.duplicates.Outcome: waiting until the draft finishes.
+    # app.duplicates.Outcome: waiting until the draft starts publishing or is rejected.
     outcome: Mapped[str] = mapped_column(String(32), server_default="waiting")
-    # When the draft finished. Null while it waits.
+    # When the draft started publishing, then when it finished: the duplicate window runs
+    # from here (ADR-0011). Null while it waits.
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
