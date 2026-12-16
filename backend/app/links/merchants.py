@@ -42,6 +42,8 @@ class CredentialForm:
 
     label: str
     instructions: str
+    # What the operator pastes, as a message to them names it: "cookies", "API key".
+    paste: str
 
 
 # A merchant connection's credentials as its adapter reads them from what the operator
@@ -118,9 +120,10 @@ class MerchantAdapter(Protocol):
         merchant's other pages, and for a Freebie link."""
         ...
 
-    def credentials_from(self, pasted: str) -> Credentials:
-        """The credentials in what the operator pasted into the credential form. Raises
-        CredentialsRefused."""
+    async def credentials_from(self, pasted: str) -> Credentials:
+        """The credentials to store for what the operator pasted into the credential
+        form. The merchant may be asked about them (whose they are, that they work).
+        Raises CredentialsRefused."""
         ...
 
     async def generate(
@@ -151,14 +154,22 @@ def enabled_adapters(http: httpx.AsyncClient | None = None) -> Sequence[Merchant
     return (DarazAdapter(http),)
 
 
+def connectable_adapters(http: httpx.AsyncClient | None = None) -> Sequence[MerchantAdapter]:
+    """The merchants an operator can connect. Cartup is one before its links are
+    converted (.scratch/cartup, ticket 03 makes it an enabled adapter)."""
+    from app.links.cartup import CartupAdapter
+
+    return (*enabled_adapters(http), CartupAdapter(http))
+
+
 def adapter_for(merchant: str, http: httpx.AsyncClient) -> MerchantAdapter | None:
-    """The adapter of the merchant with this ID, if it is enabled."""
-    return next((a for a in enabled_adapters(http) if a.id == merchant), None)
+    """The adapter of the merchant with this ID, if operators can connect it."""
+    return next((a for a in connectable_adapters(http) if a.id == merchant), None)
 
 
 def merchant_name(merchant: str) -> str:
-    """The merchant as the operator sees it ("Daraz"); its ID if it isn't enabled."""
-    return next((a.name for a in enabled_adapters() if a.id == merchant), merchant)
+    """The merchant as the operator sees it ("Daraz"); its ID if it is not one of ours."""
+    return next((a.name for a in connectable_adapters() if a.id == merchant), merchant)
 
 
 def merchant_http_client(timeout_seconds: float) -> httpx.AsyncClient:

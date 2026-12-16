@@ -6,6 +6,10 @@
 
 **Blocked by:** 01, 02
 
+## Already built (ticket 02)
+
+The short-link call itself (`CartupAdapter.generate`), with its 403 and failure handling, and Test connection. What is left here: making Cartup an enabled adapter (folding `connectable_adapters` back into `enabled_adapters`), the wording of the conversion messages, and the post-level tests below.
+
 ## Decisions
 
 - **The call:** `POST /ui/offers/<offer>/short-tracking-uri`, header `api-key`, body `{"affiliate_id": <pid>, "full_uri": "pid=<pid>&offer_id=<offer>&path=<the Clean URL's path, URL-encoded>"}`. The affiliate link is `https://cartup.trk2afse.com/<short_uri>`.

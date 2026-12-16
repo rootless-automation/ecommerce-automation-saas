@@ -1,5 +1,6 @@
-"""Portal API for merchant connections: read the status, save cookies, test, disconnect
-and wipe. Responses carry the status and non-secret details only, never the credentials."""
+"""Portal API for merchant connections: read the status, save what the operator pasted
+(cookies, an API key), test, disconnect and wipe. Responses carry the status and non-secret
+details only, never the credentials."""
 
 import json
 from datetime import datetime
@@ -34,18 +35,18 @@ Adapter = Annotated[MerchantAdapter, Depends(_adapter)]
 VaultDep = Annotated[Vault, Depends(_vault)]
 
 
-NOT_A_PASTE = 'Send {"cookies": "<the Cookie-Editor export, as text>"}.'
+NOT_A_PASTE = 'Send {"credentials": "<what the credential form asks for, as text>"}.'
 
 
 async def _pasted(request: Request) -> str:
     """What the operator pasted into the credential form, as they pasted it. Read by hand:
-    FastAPI's own validation errors echo the request body, which would send the cookies
-    back."""
+    FastAPI's own validation errors echo the request body, which would send the secret
+    back. "cookies" is the field's earlier name, which the portal still sends."""
     try:
         body = json.loads(await request.body())
     except ValueError:
         body = None
-    pasted = body.get("cookies") if isinstance(body, dict) else None
+    pasted = body.get("credentials", body.get("cookies")) if isinstance(body, dict) else None
     if not isinstance(pasted, str):
         raise HTTPException(status_code=422, detail=NOT_A_PASTE)
     return pasted
@@ -85,13 +86,18 @@ async def test_connection(
             db, vault, request.app.state.jobs, session.user_id, adapter
         )
     except connections.NotConnected as error:
-        raise HTTPException(status_code=409, detail=error.reason) from error
+        raise HTTPException(
+            status_code=409,
+            detail=f"Paste your {adapter.credential_form.paste} first: {adapter.name} isn't "
+            "connected.",
+        ) from error
     except VaultLocked as locked:
         raise _vault_locked() from locked
     except VaultError as error:
         raise HTTPException(
             status_code=409,
-            detail="Your saved cookies can't be read any more. Please paste them again.",
+            detail=f"Your saved {adapter.credential_form.paste} can't be read any more. "
+            "Please connect again.",
         ) from error
     return {
         "connection": _connection_json(adapter, result.connection),
