@@ -8,13 +8,12 @@ import {
   CardHeader,
   ConfirmButton,
   Icon,
+  Input,
   LoadingRow,
   Textarea,
   type Tone,
   formatDate,
 } from "./ui";
-
-const MERCHANT = "daraz";
 
 const STATUS_BADGE: Record<ConnectionStatus, { label: string; tone: Tone }> = {
   active: { label: "Active", tone: "success" },
@@ -39,9 +38,23 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Paste the Daraz affiliate dashboard cookies, see the status, test, disconnect and wipe.
- * The cookies are sent once and never shown again: the API doesn't return them. */
-export function DarazConnection({ csrfToken }: { csrfToken: string }) {
+function capitalised(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** One merchant's connection: paste what its credential form asks for (Daraz's dashboard
+ * cookies, Cartup's API key), see the status, test, disconnect and wipe. What is pasted is
+ * sent once and never shown again: the API doesn't return it. `name` titles the card
+ * until the connection has loaded. */
+export function MerchantConnection({
+  csrfToken,
+  merchant,
+  name,
+}: {
+  csrfToken: string;
+  merchant: string;
+  name: string;
+}) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [pasted, setPasted] = useState("");
   const [busy, setBusy] = useState<"save" | "test" | "disconnect" | null>(null);
@@ -50,10 +63,10 @@ export function DarazConnection({ csrfToken }: { csrfToken: string }) {
 
   const load = useCallback(() => {
     api
-      .connection(MERCHANT)
+      .connection(merchant)
       .then(setConnection)
       .catch((e) => setError(errorMessage(e)));
-  }, []);
+  }, [merchant]);
 
   useEffect(load, [load]);
 
@@ -74,36 +87,38 @@ export function DarazConnection({ csrfToken }: { csrfToken: string }) {
     event.preventDefault();
     if (!pasted.trim()) return;
     run("save", async () => {
-      setConnection(await api.saveConnection(csrfToken, MERCHANT, pasted));
+      setConnection(await api.saveConnection(csrfToken, merchant, pasted));
       setPasted("");
     });
   };
 
   const test = () =>
     run("test", async () => {
-      const result = await api.testConnection(csrfToken, MERCHANT);
+      const result = await api.testConnection(csrfToken, merchant);
       setConnection(result.connection);
       setTested({ url: result.affiliate_url, error: result.error });
     });
 
   const disconnect = () =>
     run("disconnect", async () => {
-      await api.disconnect(csrfToken, MERCHANT);
+      await api.disconnect(csrfToken, merchant);
       load();
     });
 
   const connected = connection !== null && connection.status !== "not_connected";
+  const form = connection?.credential_form;
+  const fieldId = `${merchant}-credentials`;
 
   return (
     <Card>
       <CardHeader
         icon={<Icon.Link className="size-5" />}
-        title="Daraz connection"
-        description="Links are converted with your own Daraz affiliate dashboard session."
+        title={`${name} connection`}
+        description={`${name} links are converted with your own ${name} affiliate account.`}
         aside={connection && <Badge tone={STATUS_BADGE[connection.status].tone}>{STATUS_BADGE[connection.status].label}</Badge>}
       />
 
-      {connection === null ? (
+      {connection === null || !form ? (
         error ? (
           <div className="px-5 py-4">
             <Alert tone="error">{error}</Alert>
@@ -115,7 +130,7 @@ export function DarazConnection({ csrfToken }: { csrfToken: string }) {
         <div className="space-y-4 px-5 py-4">
           {connected && (
             <dl className="grid grid-cols-1 gap-3 rounded-lg bg-surface-muted px-4 py-3 ring-1 ring-inset ring-line sm:grid-cols-3">
-              <Fact label="Cookies saved" value={formatDate(connection.connected_at)} />
+              <Fact label={`${capitalised(form.paste)} saved`} value={formatDate(connection.connected_at)} />
               <Fact label="Last verified" value={formatDate(connection.last_verified_at)} />
               <Fact label="Last checked" value={formatDate(connection.last_checked_at)} />
             </dl>
@@ -125,7 +140,7 @@ export function DarazConnection({ csrfToken }: { csrfToken: string }) {
           {connection.expired_at ? (
             <Alert tone="warning" title={`Found expired ${formatDate(connection.expired_at)}`}>
               {connection.last_error && <p>{connection.last_error}</p>}
-              <p>Paste fresh cookies below to reconnect.</p>
+              <p>Reconnect below.</p>
             </Alert>
           ) : (
             connection.last_error && (
@@ -137,32 +152,47 @@ export function DarazConnection({ csrfToken }: { csrfToken: string }) {
 
           <form onSubmit={save} className="space-y-3">
             <div>
-              <label htmlFor="daraz-cookies" className="flex items-center gap-2 text-sm font-medium text-fg">
-                <Icon.Cookie className="text-fg-muted" />
-                {connection.credential_form.label}
+              <label htmlFor={fieldId} className="flex items-center gap-2 text-sm font-medium text-fg">
+                {form.input === "secret" ? (
+                  <Icon.Shield className="text-fg-muted" />
+                ) : (
+                  <Icon.Cookie className="text-fg-muted" />
+                )}
+                {form.label}
               </label>
-              <p className="mt-0.5 text-sm leading-relaxed text-fg-muted">
-                {connection.credential_form.instructions}
-              </p>
+              <p className="mt-0.5 text-sm leading-relaxed text-fg-muted">{form.instructions}</p>
             </div>
-            <Textarea
-              id="daraz-cookies"
-              value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
-              placeholder='[{"domain": ".daraz.com.bd", "name": "…", "value": "…", …}]'
-              rows={4}
-              spellCheck={false}
-              autoComplete="off"
-              className="font-mono text-xs"
-            />
+            {form.input === "secret" ? (
+              <Input
+                id={fieldId}
+                type="password"
+                value={pasted}
+                onChange={(e) => setPasted(e.target.value)}
+                placeholder={form.placeholder}
+                spellCheck={false}
+                autoComplete="off"
+                className="font-mono text-xs"
+              />
+            ) : (
+              <Textarea
+                id={fieldId}
+                value={pasted}
+                onChange={(e) => setPasted(e.target.value)}
+                placeholder={form.placeholder}
+                rows={4}
+                spellCheck={false}
+                autoComplete="off"
+                className="font-mono text-xs"
+              />
+            )}
             <p className="flex items-center gap-1.5 text-xs text-fg-muted">
               <Icon.Shield className="size-3.5" />
-              Stored encrypted. Saved cookies are never shown again.
+              Stored encrypted, and never shown again.
             </p>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
               <Button type="submit" loading={busy === "save"} disabled={busy !== null || !pasted.trim()}>
-                {busy === "save" ? "Saving…" : connected ? "Replace cookies" : "Save cookies"}
+                {busy === "save" ? "Saving…" : `${connected ? "Replace" : "Save"} ${form.paste}`}
               </Button>
               {connected && (
                 <>
@@ -178,7 +208,7 @@ export function DarazConnection({ csrfToken }: { csrfToken: string }) {
                   <div className="ml-auto">
                     <ConfirmButton
                       label="Disconnect & wipe"
-                      question="Wipe the saved cookies?"
+                      question={`Wipe the saved ${form.paste}?`}
                       confirmLabel="Disconnect & wipe"
                       icon={<Icon.Trash />}
                       onConfirm={disconnect}
@@ -193,7 +223,7 @@ export function DarazConnection({ csrfToken }: { csrfToken: string }) {
 
           {tested?.url && (
             <Alert tone="success" title="It works">
-              Daraz made this affiliate link:{" "}
+              {connection.name} made this affiliate link:{" "}
               <a
                 href={tested.url}
                 target="_blank"

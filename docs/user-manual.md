@@ -29,6 +29,7 @@ When one person does both, follow Part A and then Part B.
 | Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
 | Convert **Shop links** (a seller's shop on Daraz, `www.daraz.com.bd/shop/<name>`) into your affiliate links, like product links. The link you publish opens the shop's home page | Works in tests; forward one real shop link before relying on it |
 | Remove **Freebie links** (Daraz's "help me get this for free" share page) from a post that also has a product or Page link, and hold its draft for you; skip a post with nothing else to convert, with a note in the master channel | Works in tests |
+| Convert **Cartup** links (products, shops and campaign pages on `cartup.com`, and other affiliates' `cartup.trk2afse.com` links) into your Cartup short links, with your Cartup API key | Works in tests; connect Cartup and forward one real Cartup post before relying on it |
 | Remove **Social links** (WhatsApp, YouTube, Facebook, Messenger, Instagram, TikTok and Telegram links, @mentions and email addresses) from every post, with their line when nothing else on it is a link; auto-publishing is not affected | Works in tests |
 
 A draft's post in your master channel shows it exactly as it will be published, with your
@@ -62,7 +63,7 @@ Copy `backend/.env.example` to `backend/.env` and set:
 | `TELEGRAM_WEBHOOK_SECRET` | Any long random string: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `NGROK_AUTHTOKEN` | From the ngrok dashboard → **Your Authtoken** |
 | `TICK_SECRET` | Any long random string, made the same way as the webhook secret. The hourly check (A6) sends it. |
-| `CREDENTIALS_MASTER_KEY` | Encrypts operators' Daraz cookies and listener accounts: `python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`. Changing it later means operators paste their cookies again and reconnect their listener account. |
+| `CREDENTIALS_MASTER_KEY` | Encrypts operators' Daraz cookies, Cartup API keys and listener accounts: `python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`. Changing it later means operators paste their cookies again and reconnect their listener account. |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Only for listening (B6). Create a Telegram application at <https://my.telegram.org> → **API development tools**, under your own account, and copy its ID and hash. One application serves every operator. Without them, operators can't connect a listener account. |
 
 ### A3. Start the system
@@ -107,9 +108,9 @@ docker compose exec backend python -m app.cli allowlist --telegram-id <their ID>
 Allowlisting doesn't create the operator account yet: their first portal login does
 (Part B). Until then, the bot ignores them too.
 
-### A6. Schedule the hourly Daraz check
+### A6. Schedule the hourly connection check
 
-Every hour the system checks each operator's Daraz connection. The check keeps the
+Every hour the system checks each operator's Daraz and Cartup connections. The check keeps the
 Daraz login in use, so it is less likely to end, and an expired one is noticed before a
 forward needs it. A free [cron-job.org](https://cron-job.org/) job
 starts the check by calling the system's `/tick` address.
@@ -202,7 +203,7 @@ longer than 30 min." The age counts from when the post was forwarded or picked u
    the bot.
 3. The bot doesn't answer in your chat with it. In your **master channel** (B2),
    **Converting…** appears at once. Within a few seconds it makes way for the **draft**:
-   the same text, formatting and media, with every Daraz link (shown in the text, behind
+   the same text, formatting and media, with every Daraz and Cartup link (shown in the text, behind
    text, or in a button) replaced by your affiliate link, at the same place, exactly as
    it would be published. Under it comes the **review summary** (B5). When many posts
    arrive at once, such as at the start of a campaign, **Converting…** is left out and
@@ -251,16 +252,47 @@ The portal shows when the connection was last checked and when it was found expi
 Treat the exported cookies like your password: they let anyone holding them act as you in
 the dashboard. Paste them only into the portal.
 
+### B4b. Connect Cartup
+
+Cartup's affiliate program runs on `cartup.affise.com`. The system makes your Cartup short
+links with your **API key**: there are no cookies, and nothing to renew.
+
+1. Log in to `cartup.affise.com` and open **API** in the menu. Copy your API key (32
+   letters and digits).
+2. In the portal, under **Cartup connection**, paste it and click **Save API key**. The
+   system asks Cartup whose key it is and which offer you promote. The status becomes
+   **Active**.
+3. Click **Test connection**: the portal shows a short link Cartup made for a test product.
+
+The portal refuses a key Cartup doesn't know, and an account that has no live offer or
+more than one. The key is stored encrypted and is never shown again. **Disconnect & wipe**
+deletes it.
+
+A Cartup link in a post becomes a link like `https://cartup.trk2afse.com/UKvAE0`. Products
+(`cartup.com/product/…`), shops (`cartup.com/shop/…`) and campaign pages
+(`cartup.com/sl-dpb/…`) are converted; another affiliate's `cartup.trk2afse.com` link is
+followed to its page first. Other Cartup pages are published as they are.
+
+Until you connect Cartup, every Cartup link fails with "Cartup isn't connected. Paste your
+API key in the portal.", so the draft waits for you.
+
+If Cartup stops accepting the key (you regenerated it, say), the status turns **Expired**
+and the bot sends one alert: "⚠ Your Cartup connection has expired… Cartup refused the API
+key." Copy the key from the API page again and paste it.
+
+Treat the API key like your password: it reads your Cartup affiliate account. Paste it only
+into the portal.
+
 ### B5. Review a draft
 
 You review a draft where it is posted, in your master channel. The review summary under
-the post lists its Daraz links and says how converting them went:
+the post lists its Daraz and Cartup links and says how converting them went:
 
 | The summary says | Buttons | What happens |
 | --- | --- | --- |
-| `Daraz ×2 ✓` | **Publish now**, **Reject** | Every Daraz link is your affiliate link. |
-| `⚠ 1 of 2 links failed: <reason>` | **Retry**, **Publish anyway**, **Reject** | Failed links show their clean URL (tracking and other affiliates' codes removed), which earns nothing. **Retry** converts only the failed links again, after you've fixed the cause (for example pasted fresh cookies, B4); the post and summary update in place. **Publish anyway** publishes them with the clean URL. |
-| `ℹ No Daraz links found — publishing earns nothing` | **Publish now**, **Reject** | The post is published as it is. |
+| `Daraz ×2 ✓` | **Publish now**, **Reject** | Every Daraz link is your affiliate link. A post with Cartup links has a `Cartup ×…` part of its own. |
+| `⚠ 1 of 2 links failed: <reason>` | **Retry**, **Publish anyway**, **Reject** | Failed links show their clean URL (tracking and other affiliates' codes removed), which earns nothing. **Retry** converts only the failed links again, after you've fixed the cause (for example pasted fresh cookies, B4, or your Cartup API key, B4b); the post and summary update in place. **Publish anyway** publishes them with the clean URL. |
+| `ℹ No Daraz or Cartup links found — publishing earns nothing` | **Publish now**, **Reject** | The post is published as it is. |
 
 While publishing, the summary shows progress, and then the result for each destination
 channel (`✓` sent, `✗` failed with the reason, `?` may have gone out: check the channel).
@@ -304,7 +336,7 @@ What to know about editing:
   takes your own press.
 
 Each product's affiliate link is kept for 7 days and reused, so forwarding the same
-product again doesn't ask Daraz again. Calls to Daraz are spaced 1–2 seconds apart, so a
+product again doesn't ask the merchant again. Calls to Daraz, and to Cartup, are spaced 1–2 seconds apart, so a
 post with many new products takes a few seconds longer.
 
 ### B6. Connect a listener account
@@ -362,7 +394,7 @@ Each row shows:
 
 When listening is on for a chat:
 
-- Only posts with a Daraz link are forwarded to the bot. Everything else is left alone,
+- Only posts with a Daraz or Cartup link are forwarded to the bot. Everything else is left alone,
   and so are the bot's own posts.
 - Listening starts with the next post. Older posts are not picked up.
 - Each picked-up post becomes a draft, as in B3. Its review summary starts with
@@ -386,7 +418,7 @@ An **approval mode** decides what happens to a draft once its links are converte
 | **Manual** | The draft is posted in your master channel with the review summary, and you decide with the buttons (B5). |
 | **Auto-publish when clean** | A **clean draft** is posted in your master channel and published to all your destination channels at once, with a result line under it and no buttons. Anything else waits for your review, as in Manual. |
 
-A draft is **clean** when none of its Daraz links failed, its text fits Telegram's
+A draft is **clean** when none of its Daraz or Cartup links failed, its text fits Telegram's
 limit (1,024 characters for a post with a photo or video, 4,096 without), and it is not
 a duplicate (below). An auto draft also waits for review when you have no destination
 channel yet.
@@ -469,7 +501,7 @@ In the operator chat (your chat with the bot), which now only gets alerts and no
 | `Your master channel is working again; skipped 3 drafts held longer than 30 min.` | Held drafts older than the catch-up window were not posted (B2). |
 | `Listener was offline about 2 h; skipped 3 posts older than 30 min.` | After a restart, some missed deal posts were older than the catch-up window and were not picked up. |
 | `Telegram slowed your listener account down; skipped 3 posts that waited more than 30 min.` | So many posts arrived at once that Telegram made your listener account wait. Posts still waiting after the catch-up window were not picked up. |
-| `Skipped 3 Daraz posts from listened channels while your Daraz connection was expired.` | While Daraz was expired (B4), listened Daraz posts were skipped instead of becoming drafts with failed links. You get this once Daraz works again. |
+| `Skipped 3 Daraz posts from listened channels while your Daraz connection was expired.` | While Daraz was expired (B4), listened Daraz posts were skipped instead of becoming drafts with failed links. You get this once Daraz works again. The same goes for Cartup (B4b). A post with links of both is skipped only while both are expired. |
 
 ### B9. When many posts arrive at once
 
@@ -481,7 +513,7 @@ take their turn, and three limits decide how fast they appear and go out:
   wait their turn. **Converting…** is left out meanwhile.
 - **Each destination channel gets at most 20 posts a minute**, for the same reason. An
   album counts once per photo.
-- **Daraz (B4) is asked for one new link every second or two**, so that your affiliate
+- **Daraz (B4) and Cartup (B4b) are each asked for one new link every second or two**, so that your affiliate
   account looks like a person working. A product you converted in the last week needs no
   asking.
 
@@ -507,9 +539,10 @@ made your listener account wait for longer than your catch-up window (B8) is ski
 | The Telegram login popup says "Bot domain invalid" | The login domain isn't registered, or doesn't match the address you opened. The system owner does A4. |
 | The portal says "The Telegram login couldn't be verified" | Try again. Each login can only be used once and must be completed within an hour. |
 | Every Daraz link fails with "connection expired" | Your Daraz connection expired. Paste fresh cookies (B4), then press **Retry**. |
+| Every Cartup link fails with "connection expired" or "Cartup isn't connected" | Paste your Cartup API key (B4b), then press **Retry**. |
 | The Listener card says the server can't connect Telegram accounts yet | The system owner hasn't set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` (A2). |
 | The Listener card says the account belongs to another operator | That Telegram account is already someone's listener or their own login. Connect a different one. |
-| A listened channel's posts don't arrive | Check that the switch is on, that the post has a Daraz link, and that the Listener status is **Active** with a recent **Last post received**. A channel with "Restrict saving content" can't be listened to. |
+| A listened channel's posts don't arrive | Check that the switch is on, that the post has a Daraz or Cartup link, and that the Listener status is **Active** with a recent **Last post received**. A channel with "Restrict saving content" can't be listened to. |
 | A listened channel set to Auto still asks for review | The draft wasn't clean (a failed link, text too long, or a duplicate), you have no destination channel, or the auto-publish limit was reached (B8). |
 
 ---
@@ -541,7 +574,7 @@ again to register the webhook, then A4 with the new domain, and change the cron-
 job's URL (A6).
 
 **Checking on the system:** open `<public address>/health`. It shows whether the database
-is reachable and each operator's Daraz connection status (`active`, `expired` or
+is reachable and each operator's Daraz and Cartup connection status (`active`, `expired` or
 `not_connected`), with when it was last checked and found expired. It also lists each
 operator's listener status, with when it last received a post and when it expired, and
 `listening`: whether it is connected to Telegram right now, and each operator's master

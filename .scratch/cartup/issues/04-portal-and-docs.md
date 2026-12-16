@@ -2,7 +2,7 @@
 
 **What to build:** The portal lets the operator connect, test and disconnect Cartup beside Daraz, and the docs describe Cartup. See `../spec.md`.
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (built; the two checks below need the operator and a running portal)
 
 **Blocked by:** 02, 03
 
@@ -23,3 +23,14 @@
 - [ ] One real Cartup post forwarded through the bot with the operator's key: the short links land on the right pages.
 
 ## Comments
+
+**2026-12-16 (implemented, branch `feature/14-cartup-integration`; not yet seen in a browser):**
+
+- **Portal:** `portal/src/DarazConnection.tsx` became `portal/src/MerchantConnection.tsx`, one card per merchant (`merchant`, `name`), shown for Daraz and Cartup in `App.tsx`. Its wording comes from the backend's credential form, which now also says what is pasted (`paste`), the kind of field (`input`: `text` or `secret`) and its `placeholder`. Cartup's key goes into a one-line hidden field; Daraz's cookies stay in the text area.
+- **Wording changes on Daraz's card:** "Stored encrypted, and never shown again." (was "…Saved cookies are never shown again."), "Reconnect below." under an expiry (was "Paste fresh cookies below to reconnect."; the merchant's own message above it says what to paste), and the description "Daraz links are converted with your own Daraz affiliate account."
+- **API:** the portal sends `{"credentials": …}`. The backend still accepts `{"cookies": …}`, for a browser holding the earlier bundle.
+- **Docs:** `CONTEXT.md` (Merchant connection, Link generator, Product key, Page link, Shop link), `docs/adr/0012-cartup-connects-with-an-api-key.md`, `docs/user-manual.md` (new section B4b and the Daraz-only sentences), `docs/models/merchant-connection.md` and `docs/models/README.md`.
+- **Not done, and why:**
+  - **The portal was not opened in a browser.** It type-checks and builds; logging in needs a Telegram login and the running stack. The two cards' layout and the hidden field are unseen.
+  - **No real Cartup post has gone through the bot**, and the adapter has not called the real Affise: that needs the operator's key pasted into the portal.
+- Backend: full suite passed (776); mypy and ruff clean. Portal: `npm run build` passed.

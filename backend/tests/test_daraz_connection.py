@@ -39,6 +39,10 @@ async def test_without_cookies_daraz_is_not_connected(log_in: LogIn) -> None:
     assert connection["status"] == "not_connected"
     assert connection["last_verified_at"] is None
     assert "Cookie-Editor" in connection["credential_form"]["instructions"]
+    assert (connection["credential_form"]["paste"], connection["credential_form"]["input"]) == (
+        "cookies",
+        "text",
+    )
 
 
 async def test_saving_valid_cookies_makes_the_connection_active(

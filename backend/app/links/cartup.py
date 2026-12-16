@@ -98,6 +98,8 @@ class CartupAdapter:
             "paste it here."
         ),
         paste="API key",
+        input="secret",
+        placeholder="32 letters and digits",
     )
     # A Cartup product Test connection converts.
     test_product = Product(

@@ -5,7 +5,7 @@
 
 ## Purpose
 
-An operator's logged-in access to one merchant's affiliate dashboard, used to generate affiliate links as them. No row means not connected; disconnecting deletes the row and with it the secret.
+An operator's access to one merchant's link generator, used to generate affiliate links as them: a logged-in dashboard session for Daraz, an API key for Cartup. No row means not connected; disconnecting deletes the row and with it the secret.
 
 ## Fields
 
@@ -16,7 +16,7 @@ An operator's logged-in access to one merchant's affiliate dashboard, used to ge
 | `id` | uuid | PK | |
 | `user_id` | uuid | FK `users.id`, indexed, unique with `merchant` | The operator |
 | `merchant` | varchar(32) | unique with `user_id` | The merchant adapter's ID |
-| `secret` | bytea | | The credentials as JSON, sealed by the vault |
+| `secret` | bytea | | The credentials as JSON, sealed by the vault. Daraz: `{"cookies": […]}`. Cartup: `{"api_key", "affiliate_id", "offer_id"}` |
 | `status` | varchar(32) | | `ConnectionState`: `active` or `expired` |
 | `connected_at` | timestamptz | | When the current credentials were saved; also identifies them |
 | `last_verified_at` | timestamptz | null | When the merchant last made a link with them |
@@ -34,12 +34,12 @@ Many-to-one to [`users`](user.md), `ON DELETE CASCADE`.
 
 | Operation | Business action | Where |
 | --- | --- | --- |
-| Create or update | The operator pastes cookies: sealed and upserted, expiry fields cleared | `backend/app/connections.py` `save` |
+| Create or update | The operator pastes cookies (Daraz) or an API key (Cartup, which is asked whose it is first): sealed and upserted, expiry fields cleared | `backend/app/connections.py` `save` |
 | Read | Show the connection's status in the portal and the health report | `backend/app/connections.py` `view`, `of_every_operator` |
 | Read | Open the credentials for a call to the merchant | `backend/app/connections.py` `credentials` |
 | Update | A link was made with them: mark verified and active | `backend/app/connections.py` `record_verified` |
 | Update | The session check found them working | `backend/app/connections.py` `record_checked` |
-| Update | The merchant asked to log in again: mark expired | `backend/app/connections.py` `record_expired` |
+| Update | The merchant asked to log in again, or refused the API key: mark expired | `backend/app/connections.py` `record_expired` |
 | Update | Count a listened post skipped because its merchants are all expired | `backend/app/connections.py` `skip_if_expired` |
 | Read (row lock), Update | On recovery, read and reset the skipped count in one statement | `backend/app/connections.py` `_report_skipped` |
 | Delete | The operator disconnects | `backend/app/connections.py` `disconnect` |

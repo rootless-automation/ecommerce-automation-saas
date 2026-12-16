@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 
@@ -44,6 +44,11 @@ class CredentialForm:
     instructions: str
     # What the operator pastes, as a message to them names it: "cookies", "API key".
     paste: str
+    # The field it is pasted into: "text" (several lines, readable while it is there) or
+    # "secret" (one line, hidden as it is typed).
+    input: Literal["text", "secret"]
+    # What the empty field shows: the shape of what goes in it.
+    placeholder: str
 
 
 # A merchant connection's credentials as its adapter reads them from what the operator

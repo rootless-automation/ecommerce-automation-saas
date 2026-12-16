@@ -134,5 +134,8 @@ def _connection_json(adapter: MerchantAdapter, view: ConnectionView) -> dict[str
         "credential_form": {
             "label": adapter.credential_form.label,
             "instructions": adapter.credential_form.instructions,
+            "paste": adapter.credential_form.paste,
+            "input": adapter.credential_form.input,
+            "placeholder": adapter.credential_form.placeholder,
         },
     }

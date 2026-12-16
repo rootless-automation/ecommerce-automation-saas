@@ -63,6 +63,11 @@ async def test_without_a_key_cartup_is_not_connected(log_in: LogIn) -> None:
     assert connection["status"] == "not_connected"
     assert connection["credential_form"]["label"] == "Cartup API key"
     assert "cartup.affise.com" in connection["credential_form"]["instructions"]
+    # The portal hides the key as it is typed.
+    assert (connection["credential_form"]["paste"], connection["credential_form"]["input"]) == (
+        "API key",
+        "secret",
+    )
 
 
 async def test_a_valid_key_connects_cartup_without_showing_the_key(

@@ -114,6 +114,8 @@ class DarazAdapter:
             "and paste them here."
         ),
         paste="cookies",
+        input="text",
+        placeholder='[{"domain": ".daraz.com.bd", "name": "…", "value": "…", …}]',
     )
     test_product = _TEST_PRODUCT
 
