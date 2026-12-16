@@ -28,9 +28,9 @@ A forwarded or listened post waiting to be converted, reviewed and published. It
 | `listened_channel_id` | uuid | FK `listened_channels.id`, null | The listened channel it was picked up from; null for a manual forward |
 | `approval_mode` | varchar(32) | default `manual` | `ApprovalMode`, fixed when the draft is recorded |
 | `auto_published_from` | varchar(255) | null | Set when it starts auto-publishing: the source named in the result line |
-| `review_note` | varchar(255) | null | A line for the top of the review summary: why an auto draft is waiting for review, or which earlier post a Duplicate matches |
+| `review_note` | varchar(255) | null | Lines for the top of the review summary: which decided post has the same products (first, starting "Same products as"; `backend/app/duplicates.py`), and why an auto draft is waiting for review (the auto-publish limit) |
 | `hand_edited` | boolean | default false | Someone edited the draft's post in the master channel while it waited: the edited post (`publishable_content`) is published as it is, and its failed links are no longer retried (`backend/app/review.py` `handle_edit`) |
-| `duplicate` | boolean | default false | A Duplicate (ADR-0008): a listened post with the same products as a recent one. Never auto-publishes; `review_note` names the earlier post (`backend/app/duplicates.py` `spot`) |
+| `duplicate` | boolean | default false | A Duplicate (ADR-0008, ADR-0011): a listened post with the same products as one decided within the duplicate window. Never auto-publishes; `review_note` names the decided post. Set when its links are processed (`spot`), at the moment it would auto-publish (`already_decided`), or when another post of the deal is decided (`renote`), which also clears it after a publishing that failed everywhere. Never set for a hand forward (`backend/app/duplicates.py`) |
 | `summary_message_id` | bigint | null | The message with the review buttons |
 | `ack_message_id` | bigint | null | The "Converting…" message, deleted once the preview is up |
 | `created_at` | timestamptz | default now | |
