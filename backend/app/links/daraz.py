@@ -11,6 +11,7 @@ import httpx
 from app.links import cookies
 from app.links.merchants import (
     PAGE_KEY_PART,
+    SHOP_KEY_PART,
     ConnectionExpired,
     CredentialForm,
     Credentials,
@@ -87,6 +88,11 @@ _KEY_LIMIT = 100
 _PRODUCT_PAGE = re.compile(r"(?:^|-)i(\d+)(?:-s(\d+))?\.html$")
 
 
+# A seller's shop (a Shop link, CONTEXT.md): its home page, "/shop/<name>", with or
+# without a closing slash. Nothing deeper: no such link has been seen in a post.
+_SHOP_PAGE = re.compile(r"/shop/([A-Za-z0-9._-]+)/?")
+
+
 def _host(url: str) -> str:
     try:
         return (urlsplit(url).hostname or "").lower()
@@ -133,6 +139,8 @@ class DarazAdapter:
         if host not in _SITE_HOSTS:
             return None
         path = urlsplit(url).path
+        if (shop := _SHOP_PAGE.fullmatch(path)) is not None:
+            return _shop(shop.group(1))
         found = _PRODUCT_PAGE.search(path.rsplit("/", 1)[-1])
         if found is None:
             return None
@@ -222,6 +230,20 @@ def _page(url: str) -> Product | None:
         key = f"daraz:{PAGE_KEY_PART}:sha256:{digest}"
     return Product(
         key=key, clean_url=urlunsplit(("https", _PAGES_HOST, parts.path, "&".join(kept), ""))
+    )
+
+
+def _shop(name: str) -> Product:
+    """The shop a Shop link (CONTEXT.md) points to. Its clean URL is the shop's home and
+    nothing else: the query of a shared shop link is tracking, or a tab of the shop that
+    the Link Convertor was not checked to keep. One shop however its name is capitalised;
+    the clean URL keeps the name as it was written."""
+    key = f"daraz:{SHOP_KEY_PART}:{name.lower()}"
+    if len(key) > _KEY_LIMIT:
+        digest = hashlib.sha256(name.lower().encode()).hexdigest()[:40]
+        key = f"daraz:{SHOP_KEY_PART}:sha256:{digest}"
+    return Product(
+        key=key, clean_url=urlunsplit(("https", _CANONICAL_HOST, f"/shop/{name}", "", ""))
     )
 
 

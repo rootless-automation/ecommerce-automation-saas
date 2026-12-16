@@ -459,9 +459,10 @@ class _Publisher:
                 await self.jobs.defer_edit_message(
                     draft.review_chat_id, draft.summary_message_id, _report(outcome, results)
                 )
-            await duplicates.settle(db, draft.id, duplicates.Outcome(outcome))
+            deal = await duplicates.settle(db, draft.id, duplicates.Outcome(outcome))
             await db.delete(draft)
             await db.commit()
+            await duplicates.decided(self.jobs, deal)
         sent = sum(1 for r in results if r.status == DeliveryStatus.SENT)
         with log_context(status=outcome, sent=sent, channels=len(results)):
             logger.info("draft finished")

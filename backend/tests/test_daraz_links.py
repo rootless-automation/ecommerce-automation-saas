@@ -98,8 +98,14 @@ SAMPLES: list[tuple[str, bool, str | None, str | None]] = [
     ("https://s.daraz.com.bd/s.Yq9Lm?share=1", True, None, None),
     ("https://c.daraz.com.bd/t/c.YyAbC", True, None, None),
     ("https://c.daraz.com.bd/t/c.0Bz7Q?sub_aff_id=someone", True, None, None),
+    # A seller's shop (a Shop link): converted, its home page whatever the link carried.
+    (
+        "https://www.daraz.com.bd/shop/walton-official-store/",
+        True,
+        "daraz:shop:walton-official-store",
+        "https://www.daraz.com.bd/shop/walton-official-store",
+    ),
     # Daraz pages that are not products.
-    ("https://www.daraz.com.bd/shop/walton-official-store/", True, None, None),
     ("https://www.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?hybrid=1", True, None, None),
     ("https://www.daraz.com.bd/catalog/?q=earbuds", True, None, None),
     # Not Daraz.
