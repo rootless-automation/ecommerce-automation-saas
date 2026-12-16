@@ -146,30 +146,23 @@ class MerchantAdapter(Protocol):
 
 def enabled_adapters(http: httpx.AsyncClient | None = None) -> Sequence[MerchantAdapter]:
     """The merchants whose links are converted, in the order links are matched against
-    them. Daraz is the only one, and always enabled, until publishing settings (ticket 11)
-    let the operator choose. `http` is for calls to the merchants (generate,
+    them: every merchant, for every operator, until publishing settings let the operator
+    choose. `http` is for calls to the merchants (credentials_from, generate,
     check_session); recognising links needs none."""
+    from app.links.cartup import CartupAdapter
     from app.links.daraz import DarazAdapter
 
-    return (DarazAdapter(http),)
-
-
-def connectable_adapters(http: httpx.AsyncClient | None = None) -> Sequence[MerchantAdapter]:
-    """The merchants an operator can connect. Cartup is one before its links are
-    converted (.scratch/cartup, ticket 03 makes it an enabled adapter)."""
-    from app.links.cartup import CartupAdapter
-
-    return (*enabled_adapters(http), CartupAdapter(http))
+    return (DarazAdapter(http), CartupAdapter(http))
 
 
 def adapter_for(merchant: str, http: httpx.AsyncClient) -> MerchantAdapter | None:
-    """The adapter of the merchant with this ID, if operators can connect it."""
-    return next((a for a in connectable_adapters(http) if a.id == merchant), None)
+    """The adapter of the merchant with this ID, if it is enabled."""
+    return next((a for a in enabled_adapters(http) if a.id == merchant), None)
 
 
 def merchant_name(merchant: str) -> str:
-    """The merchant as the operator sees it ("Daraz"); its ID if it is not one of ours."""
-    return next((a.name for a in connectable_adapters() if a.id == merchant), merchant)
+    """The merchant as the operator sees it ("Daraz"); its ID if it isn't enabled."""
+    return next((a.name for a in enabled_adapters() if a.id == merchant), merchant)
 
 
 def merchant_http_client(timeout_seconds: float) -> httpx.AsyncClient:

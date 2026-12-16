@@ -41,11 +41,13 @@ UNEXPECTED_ERROR = "something went wrong. Please try again."
 
 
 def _not_connected(adapter: MerchantAdapter) -> str:
-    return f"{adapter.name} isn't connected. Paste your cookies in the portal."
+    paste = adapter.credential_form.paste
+    return f"{adapter.name} isn't connected. Paste your {paste} in the portal."
 
 
 def _unreadable(adapter: MerchantAdapter) -> str:
-    return f"Your {adapter.name} connection can't be read. Paste your cookies in the portal again."
+    paste = adapter.credential_form.paste
+    return f"Your {adapter.name} connection can't be read. Paste your {paste} in the portal again."
 
 
 def _not_enabled(merchant: str) -> str:
