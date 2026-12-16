@@ -49,13 +49,13 @@ _SESSION_CHECK_URL = f"{API}/3.2/partner/me"
 # partner calls, so it may change without notice (ADR-0012).
 _SHORT_LINK_URL = API + "/ui/offers/{offer_id}/short-tracking-uri"
 
-# The key on the dashboard's API page.
+# The key in the dashboard's profile, under Security (cartup.affise.com/v2/profile/api-key).
 _API_KEY = re.compile(r"[0-9a-fA-F]{32}")
 # The code of a short link, as the generator answers it ("UKvAE0").
 _SHORT_CODE = re.compile(r"[A-Za-z0-9_-]{1,32}")
 
 EXPIRED = (
-    "Cartup refused the API key. Copy the key from the API page of cartup.affise.com and "
+    "Cartup refused the API key. Copy the key from Profile → Security on cartup.affise.com and "
     "paste it in the portal."
 )
 
@@ -94,8 +94,8 @@ class CartupAdapter:
     credential_form = CredentialForm(
         label="Cartup API key",
         instructions=(
-            "Log in to cartup.affise.com, open API in the menu, copy your API key, and "
-            "paste it here."
+            "Log in to cartup.affise.com, open your profile (your name, top right), and "
+            "choose Security. Copy the API-key shown there and paste it here."
         ),
         paste="API key",
         input="secret",
@@ -138,8 +138,8 @@ class CartupAdapter:
         api_key = pasted.strip()
         if not _API_KEY.fullmatch(api_key):
             raise CredentialsRefused(
-                "That is not a Cartup API key: it is 32 letters and digits, on the API page "
-                "of cartup.affise.com."
+                "That is not a Cartup API key: it is 32 letters and digits, under Profile → "
+                "Security on cartup.affise.com."
             )
         # Whose key it is and which offer they promote, asked once: every link names both.
         try:
@@ -150,7 +150,8 @@ class CartupAdapter:
             raise CredentialsRefused("Cartup didn't answer. Please try again.") from error
         if _refuses_key(response):
             raise CredentialsRefused(
-                "Cartup refused this API key. Copy it again from the API page of cartup.affise.com."
+                "Cartup refused this API key. Copy it again from Profile → Security on "
+                "cartup.affise.com."
             )
         if not response.is_success:
             raise CredentialsRefused(

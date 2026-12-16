@@ -257,8 +257,10 @@ the dashboard. Paste them only into the portal.
 Cartup's affiliate program runs on `cartup.affise.com`. The system makes your Cartup short
 links with your **API key**: there are no cookies, and nothing to renew.
 
-1. Log in to `cartup.affise.com` and open **API** in the menu. Copy your API key (32
-   letters and digits).
+1. Log in to `cartup.affise.com`, open your **profile** (your name, top right) and choose
+   the **Security** tab. Copy the **API-key** shown there (32 letters and digits). Don't
+   press **Regenerate API-key**: it replaces the key, and the old one stops working.
+   The **API** item in the menu is Affise's documentation, not your key.
 2. In the portal, under **Cartup connection**, paste it and click **Save API key**. The
    system asks Cartup whose key it is and which offer you promote. The status becomes
    **Active**.
@@ -278,7 +280,7 @@ API key in the portal.", so the draft waits for you.
 
 If Cartup stops accepting the key (you regenerated it, say), the status turns **Expired**
 and the bot sends one alert: "⚠ Your Cartup connection has expired… Cartup refused the API
-key." Copy the key from the API page again and paste it.
+key." Copy the key from Profile → Security again and paste it.
 
 Treat the API key like your password: it reads your Cartup affiliate account. Paste it only
 into the portal.

@@ -25,7 +25,7 @@ All observed on 2026-12-16 unless marked.
   `POST https://api-cartup.affise.com/ui/offers/<offer>/short-tracking-uri`
   with the JSON body `{"affiliate_id": <pid>, "full_uri": "pid=<pid>&offer_id=<offer>&path=<encoded path>"}`
   and gets `{"short_uri": "<code>"}`. The affiliate link is `https://cartup.trk2afse.com/<code>`.
-- **Authentication.** The call works with the header `api-key: <key>` alone, with no cookies and no login token. The key is the 32-character hexadecimal one on the dashboard's API page. With no credentials the answer is `403 {"status":2,"error":"Access denied"}`; with a wrong key, `403 {"status":2,"error":"Invalid token"}`.
+- **Authentication.** The call works with the header `api-key: <key>` alone, with no cookies and no login token. The key is the 32-character hexadecimal one in the dashboard's profile, under Security (`cartup.affise.com/v2/profile/api-key`). The menu's API item is Affise's documentation. With no credentials the answer is `403 {"status":2,"error":"Access denied"}`; with a wrong key, `403 {"status":2,"error":"Invalid token"}`.
 - **The same input gives the same code.** Asking again for the same affiliate, offer and path returned the same short link each time.
 - `GET /3.2/partner/me` answers 200 with the key: the session check. It returns personal account data (email, phone, address, balances), none of which is to be stored or logged.
 - `GET /3.0/partner/live-offers` answers 200 with the key: `offers[]`, each with `id` and a `link` that carries `pid=<pid>&offer_id=<offer>`. Both numbers are read from that `link`.

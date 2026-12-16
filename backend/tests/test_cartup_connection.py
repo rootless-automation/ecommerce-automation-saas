@@ -246,7 +246,7 @@ async def test_a_revoked_key_found_by_test_connection_expires_the_connection(
     assert tested["error"].startswith("Cartup refused the API key.")
     assert tested["connection"]["status"] == "expired"
     [alert] = alerts(fake_telegram)
-    assert "Copy the key from the API page of cartup.affise.com" in alert
+    assert "Copy the key from Profile → Security on cartup.affise.com" in alert
     assert "cookies" not in alert
 
 

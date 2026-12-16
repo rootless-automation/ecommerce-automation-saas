@@ -8,7 +8,7 @@ Cartup is the second **Merchant**. Its affiliate program is hosted on Affise (`c
 
 ## Decisions
 
-- **The connection is an API key, not a session.** The operator copies the key from the dashboard's API page and pastes it once. There are no cookies, nothing to refresh and nothing to keep alive. A connection is "expired" when Affise answers 403 to the key, and the operator is told to paste a new one.
+- **The connection is an API key, not a session.** The operator copies the key from the dashboard's profile (Security tab) and pastes it once. There are no cookies, nothing to refresh and nothing to keep alive. A connection is "expired" when Affise answers 403 to the key, and the operator is told to paste a new one.
 - **Only the key is pasted.** When it is saved, the system asks Affise for the account's live offers and reads the affiliate ID and the offer from the one offer's tracking link. An account with no live offer, or more than one, is refused with that reason: the system never guesses which offer a link belongs to.
 - **We publish Affise short links** (`https://cartup.trk2afse.com/<code>`), which is what other Cartup affiliates publish. They are made by `POST /ui/offers/<offer>/short-tracking-uri`, with the page's path (no host, no query) as the target. The same affiliate, offer and path always give the same code.
 - **What is converted:** a product (`/product/<slug>`), a **Shop link** (`/shop/<name>`) and a **Page link** (a campaign page, `/sl-dpb/…`), each with a short link verified on the operator's account. The **Clean URL** is the page's address with the whole query dropped.

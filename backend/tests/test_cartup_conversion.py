@@ -197,7 +197,7 @@ async def test_a_refused_key_mid_post_expires_the_connection_and_fails_the_rest_
         if p["text"].startswith("⚠ Your Cartup connection has expired")
     ]
     assert len(alerts) == 1
-    assert "Copy the key from the API page of cartup.affise.com" in alerts[0]
+    assert "Copy the key from Profile → Security on cartup.affise.com" in alerts[0]
 
 
 @pytest.mark.parametrize(

@@ -34,3 +34,5 @@
   - **The portal was not opened in a browser.** It type-checks and builds; logging in needs a Telegram login and the running stack. The two cards' layout and the hidden field are unseen.
   - **No real Cartup post has gone through the bot**, and the adapter has not called the real Affise: that needs the operator's key pasted into the portal.
 - Backend: full suite passed (776); mypy and ruff clean. Portal: `npm run build` passed.
+
+**2026-12-16 — where the key is.** The instructions said "open API in the menu". Checked in the operator's dashboard: that item opens Affise's API documentation. The key is under the profile (the account name, top right) → **Security** (`cartup.affise.com/v2/profile/api-key`): one read-only field, "API-key", with a **Regenerate API-key** button beside it. The credential form, the refusal and expiry messages, the user manual, the spec and ADR-0012 now say so.
