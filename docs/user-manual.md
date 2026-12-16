@@ -25,7 +25,7 @@ When one person does both, follow Part A and then Part B.
 | Connect a Telegram account as your **listener** and choose **listened channels**, so deal posts reach the bot without you forwarding them | Works in tests; the live check on always-on hosting is sprint 2 ticket 10 |
 | Choose an **approval mode** per listened channel and for your own forwards: review each draft, or auto-publish clean ones | Works |
 | Cap auto-publishing with an hourly **auto-publish limit**, and catch up on posts missed during a restart | Works |
-| Have a listened post with the same products as a recent one (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
+| Have a listened post with the same products as one you published or rejected recently (a **duplicate**) wait for your decision instead of auto-publishing | Works in tests |
 | Convert **Page links** (Daraz campaign and feature pages on `pages.daraz.com.bd`) into your affiliate links, like product links | Works in tests |
 | Convert **Shop links** (a seller's shop on Daraz, `www.daraz.com.bd/shop/<name>`) into your affiliate links, like product links. The link you publish opens the shop's home page | Works in tests; forward one real shop link before relying on it |
 | Remove **Freebie links** (Daraz's "help me get this for free" share page) from a post that also has a product or Page link, and hold its draft for you; skip a post with nothing else to convert, with a note in the master channel | Works in tests |
@@ -405,32 +405,44 @@ The **Publishing settings** card also has:
 | --- | --- |
 | **Catch-up window (minutes)** | After a restart, the listener picks up the posts it missed in each listened channel, but only those at most this old. 1–1440, 30 to start with. |
 | **Auto-publish limit (per hour)** | At most this many drafts auto-publish in any hour. Over it, drafts wait for your review, with a note saying so. 1–10000, 200 to start with; leave it empty for no limit. |
-| **Duplicate window (hours)** | How long a post's products are remembered for spotting duplicates (below). 1–168, 24 to start with; leave it empty to switch the check off. |
+| **Duplicate window (hours)** | How long after a post is published or rejected a copy of it counts as a duplicate (below). 1–168, 24 to start with; leave it empty to switch the check off. |
 
 **Duplicates.** Source channels copy each other, and some repeat their own posts. A post
 picked up from a listened channel is a **duplicate** when it links to exactly the same
-products as another post that arrived within the duplicate window, whatever the wording
-and whoever's affiliate link it carried. A duplicate is posted in your master channel
-like any draft, but it never auto-publishes: its review summary starts with a line such
-as `Same products as a post from Deals BD, published at 10:05`, and you press
-**Publish now** or **Reject**.
+products as another post that was published or rejected within the duplicate window,
+whatever the wording and whoever's affiliate link it carried. A duplicate is posted in
+your master channel like any draft, but it never auto-publishes: its review summary
+starts with a line such as `Same products as a post from Deals BD, published at 10:05`,
+and you press **Publish now** or **Reject**.
 
-- The line names the most recent earlier post and what happened to it: `published`,
-  `rejected`, or `waiting since` when it is still in your master channel. It is written
-  when the duplicate arrives and doesn't change afterwards.
-- Posts you forward by hand are never held as duplicates. A listened post with the same
-  products as your forward is.
+- Only a decision blocks a copy. A post that is still waiting in your master channel
+  blocks nothing, however long it has waited: if the same products then arrive from a
+  channel set to **Auto-publish when clean**, that copy is published. So a deal you
+  left waiting from a Manual channel can go out from an Auto channel before you decide
+  on it. Reject it if you don't want it.
+- When a post is published or rejected, every other draft with the same products that
+  is still waiting gets the line, whether it arrived before or after, and keeps its
+  buttons. The line is a warning, not a lock: **Publish now** still publishes.
+- The line names the most recent decision on those products: `published`, `published
+  to some channels`, `possibly published` or `rejected`, with the time. While that post
+  is still going out it reads `being published now`, and then shows the result.
+- When several copies are ready to auto-publish at the same moment, one is published
+  and the others wait with the line.
+- Posts you forward by hand are never held as duplicates, even on Auto. A listened post
+  with the same products as a forward you published or rejected is. A forward of yours
+  that is still waiting gets the line like any other waiting draft.
 - The products must match exactly. One product posted alone is not a duplicate of a
   list that included it. Pages and shops don't count: posts with no product link (a shop or
   campaign page only) are never duplicates, and a product posted with a shop or campaign
   page is a duplicate of the same product posted alone.
-- An earlier post that failed to publish everywhere doesn't count: the next copy runs
-  as normal.
-- Every copy starts the window again. A product that a channel reposts more often than
-  the window auto-publishes once and then waits every time. Publish those by hand when
-  you want them repeated, or shorten the window.
-- A change to the window applies to posts arriving from then on. Drafts already in your
-  master channel keep their line and their buttons.
+- A post that failed to publish everywhere doesn't count: the line it put on other
+  drafts is removed, they stay in review, and the next copy runs as normal.
+- The window runs from the decision, not from when the post arrived, and a copy that
+  you publish or reject starts it again. A copy you leave waiting does not. A product
+  that a channel reposts more often than the window auto-publishes once and then waits
+  every time. Publish those by hand when you want them repeated, or shorten the window.
+- A change to the window applies from then on. Drafts already in your master channel
+  keep their buttons; with the window switched off, their lines are left as they are.
 
 **What the bot's lines mean.** Under a post in the master channel:
 
@@ -440,7 +452,7 @@ as `Same products as a post from Deals BD, published at 10:05`, and you press
 | `✅ Auto-published <first line of the post> from <channel> → 4/4 channels` | A clean draft was auto-published to every destination channel. "from your forward" means you forwarded it yourself. |
 | A result with `✓`, `✗` or `?` per channel | A draft did not reach every channel. `?` means the post may have gone out; check the channel. |
 | A review summary starting `Auto-publish limit reached (200/h)` | The hourly limit was reached, so this draft waits for your review. |
-| A review summary starting `Same products as a post from <channel>, …` (or `as your forward`) | A duplicate: a post with the same products arrived within your duplicate window. Publish it or reject it. |
+| A review summary starting `Same products as a post from <channel>, …` (or `as your forward`) | A post with the same products was published or rejected within your duplicate window (a duplicate, or a draft that was already waiting then). Publish it or reject it. |
 | `🎁 Skipped a post from <channel>: it has only a Freebie link.` (or `a post you forwarded`), in the master channel | The post links to Daraz's page for sharing someone's freebie task and has no product or Page link to convert, so no draft was made of it. For a public channel the note links to the post. |
 | `Skipped a post from <channel>: nothing is left once its links are removed.` (or `a post you forwarded`), in the master channel | The post had only social media links, @mentions or email addresses (or links back to its source channel) and no photo or video, so once they were taken out there was nothing to publish. |
 | A review summary with `Removed 2 social media links, 1 @mention and 1 email address.` (only the kinds removed) | Links to WhatsApp (`wa.me`, `whatsapp.com`), YouTube (`youtube.com`, `youtu.be`), Facebook (`facebook.com`, `fb.com`, `fb.watch`, `fb.me`), Messenger (`m.me`, `messenger.com`), Instagram (`instagram.com`, `instagr.am`, `ig.me`), TikTok (`tiktok.com`) or Telegram (`t.me`, `telegram.me`, including invites like `t.me/+…`), @mentions such as `@some_page_name`, and email addresses of any domain were taken out, whether shown or hidden behind text (such as "ভিডিও দেখুন"), each with its line when no other link was on that line. A line that also has a product link keeps the product link. This does not hold the draft: in auto mode it publishes as usual. |
