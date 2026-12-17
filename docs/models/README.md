@@ -19,7 +19,7 @@ Index of the 22 database models, all defined in `backend/app/models.py`. One fil
 | [ListenerPickup](listener-pickup.md) | `listener_pickups` | A post the listener picked up in a listened channel and forwarded to the bot. |
 | [LoginIdentity](login-identity.md) | `login_identities` | Maps an external login (`provider`, `provider_user_id`) to a user. |
 | [MasterChannel](master-channel.md) | `master_channels` | An operator's master channel: their own private channel that the bot posts every draft into, where it is reviewed. |
-| [MerchantConnection](merchant-connection.md) | `merchant_connections` | An operator's logged-in access to one merchant's affiliate dashboard, used to generate affiliate links as them. |
+| [MerchantConnection](merchant-connection.md) | `merchant_connections` | An operator's access to one merchant's link generator (a dashboard session for Daraz, an API key for Cartup), used to generate affiliate links as them. |
 | [PortalSession](portal-session.md) | `portal_sessions` | A logged-in portal session. |
 | [PublishingSettings](publishing-settings.md) | `publishing_settings` | An operator's publishing settings. |
 | [RememberedPost](remembered-post.md) | `remembered_posts` | The products of a post that became a draft, kept after the draft is deleted so that a later listened post with the same ones is spotted as a Duplicate. |

@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 
@@ -42,6 +42,13 @@ class CredentialForm:
 
     label: str
     instructions: str
+    # What the operator pastes, as a message to them names it: "cookies", "API key".
+    paste: str
+    # The field it is pasted into: "text" (several lines, readable while it is there) or
+    # "secret" (one line, hidden as it is typed).
+    input: Literal["text", "secret"]
+    # What the empty field shows: the shape of what goes in it.
+    placeholder: str
 
 
 # A merchant connection's credentials as its adapter reads them from what the operator
@@ -118,9 +125,10 @@ class MerchantAdapter(Protocol):
         merchant's other pages, and for a Freebie link."""
         ...
 
-    def credentials_from(self, pasted: str) -> Credentials:
-        """The credentials in what the operator pasted into the credential form. Raises
-        CredentialsRefused."""
+    async def credentials_from(self, pasted: str) -> Credentials:
+        """The credentials to store for what the operator pasted into the credential
+        form. The merchant may be asked about them (whose they are, that they work).
+        Raises CredentialsRefused."""
         ...
 
     async def generate(
@@ -143,12 +151,13 @@ class MerchantAdapter(Protocol):
 
 def enabled_adapters(http: httpx.AsyncClient | None = None) -> Sequence[MerchantAdapter]:
     """The merchants whose links are converted, in the order links are matched against
-    them. Daraz is the only one, and always enabled, until publishing settings (ticket 11)
-    let the operator choose. `http` is for calls to the merchants (generate,
+    them: every merchant, for every operator, until publishing settings let the operator
+    choose. `http` is for calls to the merchants (credentials_from, generate,
     check_session); recognising links needs none."""
+    from app.links.cartup import CartupAdapter
     from app.links.daraz import DarazAdapter
 
-    return (DarazAdapter(http),)
+    return (DarazAdapter(http), CartupAdapter(http))
 
 
 def adapter_for(merchant: str, http: httpx.AsyncClient) -> MerchantAdapter | None:

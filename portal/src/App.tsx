@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { ApiError, api, type Me, type TelegramLoginData } from "./api";
 import { Channels } from "./Channels";
-import { DarazConnection } from "./DarazConnection";
+import { MerchantConnection } from "./MerchantConnection";
 import { ListenerConnection } from "./ListenerConnection";
 import { MasterChannel } from "./MasterChannel";
 import { PublishingSettings } from "./PublishingSettings";
@@ -86,11 +86,12 @@ export function App() {
           <h1 className="text-xl font-semibold tracking-tight text-fg">Settings</h1>
           <p className="mt-0.5 text-sm text-fg-muted">
             Logged in as <span className="font-medium text-fg">{state.me.display_name}</span>.
-            Connect your Daraz affiliate account, choose where the bot publishes, and connect the Telegram account that listens to source channels.
+            Connect your Daraz and Cartup affiliate accounts, choose where the bot publishes, and connect the Telegram account that listens to source channels.
           </p>
         </div>
         {state.error && <Alert tone="error">{state.error}</Alert>}
-        <DarazConnection csrfToken={state.me.csrf_token} />
+        <MerchantConnection csrfToken={state.me.csrf_token} merchant="daraz" name="Daraz" />
+        <MerchantConnection csrfToken={state.me.csrf_token} merchant="cartup" name="Cartup" />
         <MasterChannel csrfToken={state.me.csrf_token} />
         <Channels csrfToken={state.me.csrf_token} />
         <ListenerConnection csrfToken={state.me.csrf_token} />
@@ -205,7 +206,7 @@ function LoginScreen({
           </h2>
           <ul className="mt-10 space-y-6">
             <Feature icon={<Icon.Link className="size-5" />} title="Real affiliate links">
-              Links are converted through your own Daraz affiliate dashboard.
+              Links are converted through your own Daraz and Cartup affiliate accounts.
             </Feature>
             <Feature icon={<Icon.Megaphone className="size-5" />} title="Publish to your channels">
               The bot posts straight to the Telegram channels you register.
