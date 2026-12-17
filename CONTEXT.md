@@ -44,14 +44,14 @@ _Avoid_: Shop, store, platform
 The part of the system that knows how to recognize, clean, and convert one merchant's links.
 
 **Product key**:
-A merchant-qualified identifier of what a link points to: a product, e.g. `daraz:123456:789` or `cartup:8841`, a page (see **Page link**), e.g. `daraz:page:/lazada/channel/bd/electronics-2024/electroSpace`, or a shop (see **Shop link**), e.g. `daraz:shop:jamunaelectronics`.
+A merchant-qualified identifier of what a link points to: a product, e.g. `daraz:123456:789` or `cartup:mug_free_seylon_family_blend_tea_400g` (Cartup names a product by its slug), a page (see **Page link**), e.g. `daraz:page:/lazada/channel/bd/electronics-2024/electroSpace` or `cartup:page:/sl-dpb/mega/mega-16-off-voucher`, or a shop (see **Shop link**), e.g. `daraz:shop:jamunaelectronics` or `cartup:shop:tenda_official`.
 
 **Page link**:
-A link to one of a merchant's campaign or feature pages, not to a product: for Daraz, a page on `pages.daraz.com.bd`, which its `wh_pid` parameter names. It is converted into an **Affiliate link** like a product link, and one that can't be is a **Failed link**. Its **Clean URL** keeps the page and how it is displayed, without tracking. A page is not a product: Page links do not count when spotting a **Duplicate**. A **Freebie link** is not a Page link.
+A link to one of a merchant's campaign or feature pages, not to a product: for Daraz, a page on `pages.daraz.com.bd`, which its `wh_pid` parameter names; for Cartup, a page under `cartup.com/sl-dpb/`. It is converted into an **Affiliate link** like a product link, and one that can't be is a **Failed link**. Its **Clean URL** keeps the page and how it is displayed, without tracking. A page is not a product: Page links do not count when spotting a **Duplicate**. A **Freebie link** is not a Page link.
 _Avoid_: Campaign link, landing page
 
 **Shop link**:
-A link to one seller's shop on a merchant, not to a product: for Daraz, `www.daraz.com.bd/shop/<name>`. It is converted into an **Affiliate link** like a product link, and one that can't be is a **Failed link**. Its **Clean URL** is the shop's home page and nothing else: tracking is dropped, and so is a tab or section of the shop the link pointed into. One shop however its name is capitalised. A shop is not a product: Shop links do not count when spotting a **Duplicate**. A path deeper than the shop's home, and Daraz's search, category and brand pages, are not Shop links: they are Daraz links that name nothing to convert, published as they are.
+A link to one seller's shop on a merchant, not to a product: for Daraz, `www.daraz.com.bd/shop/<name>`; for Cartup, `cartup.com/shop/<name>`. It is converted into an **Affiliate link** like a product link, and one that can't be is a **Failed link**. Its **Clean URL** is the shop's home page and nothing else: tracking is dropped, and so is a tab or section of the shop the link pointed into. A Daraz shop is one shop however its name is capitalised; a Cartup shop's name is kept as written. A shop is not a product: Shop links do not count when spotting a **Duplicate**. A path deeper than the shop's home, and Daraz's search, category and brand pages, are not Shop links: they are Daraz links that name nothing to convert, published as they are.
 _Avoid_: Store link, seller link, merchant link (a **Merchant** is Daraz itself)
 
 **Affiliate link**:
@@ -75,12 +75,12 @@ A link to Daraz's page for sharing one person's freebie task (on `pages.daraz.co
 _Avoid_: Referral link, slash link, share link
 
 **Link generator**:
-The tool in a merchant's affiliate dashboard that turns a product URL into an affiliate link (the merchants call it "deep link generation").
+The tool in a merchant's affiliate dashboard that turns a product URL into an affiliate link (the merchants call it "deep link generation"). For Cartup, whose program is hosted on Affise, it is the dashboard's ShortLink button, and the affiliate link is a short link on `cartup.trk2afse.com` (ADR-0012).
 _Avoid_: Deep link (also means links that open the merchant's mobile app)
 
 **Merchant connection**:
-An operator's logged-in access to one merchant's affiliate dashboard, which the system uses to call the link generator. It can expire.
-_Avoid_: Session, cookies, credentials (those are how it is stored, not what it is)
+An operator's access to one merchant's link generator, which the system uses to call it as them: for Daraz a logged-in session of the affiliate dashboard, for Cartup the operator's API key (ADR-0012). It can expire: Daraz logs the session out, or Cartup refuses the key.
+_Avoid_: Session, cookies, API key, credentials (those are how it is stored, not what it is)
 
 ### Review and publishing
 

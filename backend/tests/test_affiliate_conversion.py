@@ -457,7 +457,7 @@ async def test_a_post_without_daraz_links_says_it_earns_nothing_and_can_be_publi
     await press(send_update, summary, "Publish now", presser=operator)
     await run_jobs()
 
-    assert lines(summary)[0] == "ℹ No Daraz links found — publishing earns nothing"
+    assert lines(summary)[0] == "ℹ No Daraz or Cartup links found — publishing earns nothing"
     assert buttons(summary) == ["Publish now", "Reject"]
     assert [p["text"] for p in channel_posts(fake_telegram, "sendMessage")] == [
         "Shop opens at 10! https://example.com/opening"

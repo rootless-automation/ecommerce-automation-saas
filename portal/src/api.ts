@@ -24,7 +24,8 @@ export type Channel = {
 
 export type ConnectionStatus = "active" | "expired" | "not_connected";
 
-/** A merchant connection: status and details only; the cookies never come back. */
+/** A merchant connection: status and details only; its credentials (cookies, an API key)
+ * never come back. */
 export type Connection = {
   merchant: string;
   name: string;
@@ -36,7 +37,15 @@ export type Connection = {
   /** When it was found expired (null while active). */
   expired_at: string | null;
   last_error: string | null;
-  credential_form: { label: string; instructions: string };
+  credential_form: {
+    label: string;
+    instructions: string;
+    /** What the operator pastes, as a sentence names it: "cookies", "API key". */
+    paste: string;
+    /** "text": several readable lines. "secret": one line, hidden as it is typed. */
+    input: "text" | "secret";
+    placeholder: string;
+  };
 };
 
 export type ConnectionTest = {
@@ -174,12 +183,12 @@ export const api = {
   connection: (merchant: string) =>
     request<Connection>(`/api/connections/${encodeURIComponent(merchant)}`),
 
-  /** `cookies`: the Cookie-Editor JSON export, as pasted. */
-  saveConnection: (csrfToken: string, merchant: string, cookies: string) =>
+  /** `credentials`: what the merchant's credential form asks for, as pasted. */
+  saveConnection: (csrfToken: string, merchant: string, credentials: string) =>
     request<Connection>(`/api/connections/${encodeURIComponent(merchant)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify({ cookies }),
+      body: JSON.stringify({ credentials }),
     }),
 
   testConnection: (csrfToken: string, merchant: string) =>

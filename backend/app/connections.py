@@ -1,5 +1,5 @@
-"""Merchant connections: an operator's logged-in access to a merchant's affiliate
-dashboard, which the system uses to call its link generator as them.
+"""Merchant connections: an operator's access to a merchant's link generator (a logged-in
+dashboard session, an API key), which the system uses to call it as them.
 
 Credentials are sealed by the vault when saved and opened only where they are used (to
 call the merchant). Nothing here returns them; callers get a ConnectionView.
@@ -31,8 +31,6 @@ from app.vault import Vault
 
 logger = logging.getLogger(__name__)
 
-NOT_CONNECTED_REASON = "Paste your cookies first: this merchant isn't connected."
-
 
 class ConnectionState(StrEnum):
     ACTIVE = "active"
@@ -42,8 +40,6 @@ class ConnectionState(StrEnum):
 
 class NotConnected(Exception):
     """The operator has no connection to this merchant."""
-
-    reason = NOT_CONNECTED_REASON
 
 
 class KnownExpired(Exception):
@@ -128,7 +124,9 @@ async def save(
 ) -> ConnectionView:
     """Connect (or reconnect) with what the operator pasted into the credential form; it
     replaces any earlier credentials. Raises CredentialsRefused, leaving them as they were."""
-    credentials = adapter.credentials_from(pasted)
+    # No transaction stays open while the adapter asks the merchant about them.
+    await db.commit()
+    credentials = await adapter.credentials_from(pasted)
     secret = vault.seal(json.dumps(credentials).encode(), context=_context(user_id, adapter.id))
     now = datetime.now(UTC)
     fresh = {

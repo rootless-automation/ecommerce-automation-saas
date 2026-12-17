@@ -35,7 +35,7 @@ WATCH = "https://www.daraz.com.bd/products/smart-watch-i366666666.html?laz_track
 WATCH_CLEAN = "https://www.daraz.com.bd/products/smart-watch-i366666666.html"
 
 NOT_CONNECTED = "Daraz isn't connected. Paste your cookies in the portal."
-NO_DARAZ = "ℹ No Daraz links found — publishing earns nothing"
+NO_DARAZ = "ℹ No Daraz or Cartup links found — publishing earns nothing"
 
 
 def failed(count: int) -> str:

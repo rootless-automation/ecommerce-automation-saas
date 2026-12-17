@@ -113,6 +113,9 @@ class DarazAdapter:
             "Log in to adsense.daraz.com.bd, export its cookies as JSON with Cookie-Editor, "
             "and paste them here."
         ),
+        paste="cookies",
+        input="text",
+        placeholder='[{"domain": ".daraz.com.bd", "name": "…", "value": "…", …}]',
     )
     test_product = _TEST_PRODUCT
 
@@ -148,7 +151,7 @@ class DarazAdapter:
         key = f"daraz:{item_id}" + (f":{sku_id}" if sku_id else "")
         return Product(key=key, clean_url=urlunsplit(("https", _CANONICAL_HOST, path, "", "")))
 
-    def credentials_from(self, pasted: str) -> Credentials:
+    async def credentials_from(self, pasted: str) -> Credentials:
         exported = cookies.parse_export(pasted, host=DASHBOARD_HOST, site=_SITE)
         return {"cookies": [c.to_json() for c in exported]}
 

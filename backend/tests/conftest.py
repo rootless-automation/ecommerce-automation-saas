@@ -21,6 +21,7 @@ from app.config import Settings, libpq_url, sqlalchemy_url
 from app.identity import allowlist_telegram_user, remove_from_allowlist
 from app.log import configure_logging
 from app.main import create_app
+from tests.fake_affise import FakeAffise
 from tests.fake_daraz import FakeDaraz
 from tests.fake_mtproto import FakeMtproto
 from tests.fake_telegram import FakeTelegram
@@ -127,8 +128,19 @@ def fake_daraz(outbound_http: respx.MockRouter, fake_telegram: FakeTelegram) -> 
 
 
 @pytest.fixture
-def fake_web(outbound_http: respx.MockRouter, fake_daraz: FakeDaraz) -> FakeWeb:
-    """The open web, behind the Telegram and Daraz fakes (whose routes must match first)."""
+def fake_affise(outbound_http: respx.MockRouter, fake_telegram: FakeTelegram) -> FakeAffise:
+    """Affise, which hosts Cartup's affiliate program."""
+    fake = FakeAffise()
+    fake.install(outbound_http)
+    return fake
+
+
+@pytest.fixture
+def fake_web(
+    outbound_http: respx.MockRouter, fake_daraz: FakeDaraz, fake_affise: FakeAffise
+) -> FakeWeb:
+    """The open web, behind the Telegram, Daraz and Affise fakes (whose routes must match
+    first)."""
     fake = FakeWeb()
     fake.install(outbound_http)
     return fake
@@ -306,6 +318,26 @@ class Portal:
     async def remove_master_channel(self) -> httpx.Response:
         return await self.http.delete(
             "/api/master-channel", headers={"X-CSRF-Token": self.csrf_token}
+        )
+
+    async def connection(self, merchant: str) -> httpx.Response:
+        return await self.http.get(f"/api/connections/{merchant}")
+
+    async def connect(self, merchant: str, pasted: str) -> httpx.Response:
+        return await self.http.put(
+            f"/api/connections/{merchant}",
+            json={"credentials": pasted},
+            headers={"X-CSRF-Token": self.csrf_token},
+        )
+
+    async def test_connection(self, merchant: str) -> httpx.Response:
+        return await self.http.post(
+            f"/api/connections/{merchant}/test", headers={"X-CSRF-Token": self.csrf_token}
+        )
+
+    async def disconnect(self, merchant: str) -> httpx.Response:
+        return await self.http.delete(
+            f"/api/connections/{merchant}", headers={"X-CSRF-Token": self.csrf_token}
         )
 
     async def daraz_connection(self) -> httpx.Response:

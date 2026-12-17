@@ -39,6 +39,10 @@ async def test_without_cookies_daraz_is_not_connected(log_in: LogIn) -> None:
     assert connection["status"] == "not_connected"
     assert connection["last_verified_at"] is None
     assert "Cookie-Editor" in connection["credential_form"]["instructions"]
+    assert (connection["credential_form"]["paste"], connection["credential_form"]["input"]) == (
+        "cookies",
+        "text",
+    )
 
 
 async def test_saving_valid_cookies_makes_the_connection_active(
@@ -326,7 +330,7 @@ async def test_connection_changes_need_the_csrf_token(log_in: LogIn, fake_daraz:
 async def test_unknown_merchants_are_not_found(log_in: LogIn) -> None:
     operator = await log_in(OPERATOR_TELEGRAM_ID)
 
-    response = await operator.http.get("/api/connections/cartup")
+    response = await operator.http.get("/api/connections/amazon")
 
     assert response.status_code == 404
 
@@ -374,7 +378,7 @@ async def test_cookies_saved_under_another_master_key_ask_to_be_pasted_again(
         )
 
     assert tested.status_code == 409
-    assert "paste them again" in tested.json()["detail"].lower()
+    assert "connect again" in tested.json()["detail"].lower()
     assert fake_daraz.calls == []
 
 

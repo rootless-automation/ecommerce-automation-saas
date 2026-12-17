@@ -293,7 +293,12 @@ async def test_health_reports_each_operators_daraz_connection(
     statuses = sorted(
         (c["merchant"], c["status"], c["expired_at"] is not None) for c in body["connections"]
     )
-    assert statuses == [("daraz", "expired", True), ("daraz", "not_connected", False)]
+    assert statuses == [
+        ("cartup", "not_connected", False),
+        ("cartup", "not_connected", False),
+        ("daraz", "expired", True),
+        ("daraz", "not_connected", False),
+    ]
     assert all(set(c) >= {"operator_id", "last_verified_at"} for c in body["connections"])
 
 
