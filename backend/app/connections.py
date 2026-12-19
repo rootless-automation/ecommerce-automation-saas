@@ -16,6 +16,7 @@ from enum import StrEnum
 from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.jobs import Jobs
 from app.links.merchants import (
@@ -104,9 +105,12 @@ async def of_every_operator(
 ) -> list[tuple[uuid.UUID, ConnectionView]]:
     """Each operator's connection to each of these merchants, connected or not."""
     users = list(await db.scalars(select(User.id).order_by(User.created_at, User.id)))
-    rows = {
-        (row.user_id, row.merchant): row for row in await db.scalars(select(MerchantConnection))
-    }
+    # Without the credentials: the health check asks this every few seconds, and a view
+    # shows none of them. Reading `secret` from one of these rows raises.
+    without_secret = select(MerchantConnection).options(
+        defer(MerchantConnection.secret, raiseload=True)
+    )
+    rows = {(row.user_id, row.merchant): row for row in await db.scalars(without_secret)}
     return [
         (user_id, _view(adapter.id, rows.get((user_id, adapter.id))))
         for user_id in users
