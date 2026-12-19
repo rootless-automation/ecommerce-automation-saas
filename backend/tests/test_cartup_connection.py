@@ -95,11 +95,11 @@ async def test_the_key_is_stored_sealed(
     await connected_operator(log_in, fake_affise)
 
     async with app.state.sessionmaker() as db:
-        [row] = await db.scalars(
-            select(MerchantConnection).where(MerchantConnection.merchant == "cartup")
+        [secret] = await db.scalars(
+            select(MerchantConnection.secret).where(MerchantConnection.merchant == "cartup")
         )
 
-    assert API_KEY.encode() not in row.secret
+    assert API_KEY.encode() not in secret
 
 
 async def test_test_connection_makes_a_short_link_for_the_operators_affiliate_id_and_offer(

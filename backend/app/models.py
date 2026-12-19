@@ -18,11 +18,20 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, MappedColumn, mapped_column
 
 
 class Base(DeclarativeBase):
     pass
+
+
+def _sealed_secret() -> MappedColumn[bytes]:
+    """A column holding a secret sealed by app.vault. It is left out when its row is
+    loaded, and reading it from such a row raises: a query has to ask for it by name
+    (`undefer`, or selecting the column). A Daraz session is about 19 KB, most rows are
+    read for their status, and what the database sends is counted against its plan's
+    egress (docs/research/database-egress-after-the-health-check-fix.md)."""
+    return mapped_column(LargeBinary, deferred=True, deferred_raiseload=True)
 
 
 class User(Base):
@@ -304,7 +313,8 @@ class MerchantConnection(Base):
     )
     merchant: Mapped[str] = mapped_column(String(32))
     # The adapter's credentials as JSON, sealed by app.vault (never stored in the clear).
-    secret: Mapped[bytes] = mapped_column(LargeBinary)
+    # Not loaded with the row (see _sealed_secret): app.connections reads it.
+    secret: Mapped[bytes] = _sealed_secret()
     # app.connections.ConnectionState (active / expired)
     status: Mapped[str] = mapped_column(String(32))
     # When the current credentials were saved.
@@ -352,7 +362,7 @@ class ListenerConnection(Base):
     )
     # The Telethon session string, sealed by app.vault: it gives full control of the
     # account, so it is never stored in the clear or returned.
-    secret: Mapped[bytes] = mapped_column(LargeBinary)
+    secret: Mapped[bytes] = _sealed_secret()
     # The account: one Telegram account listens for one operator only.
     telegram_user_id: Mapped[int] = mapped_column(BigInteger, unique=True)
     display_name: Mapped[str] = mapped_column(String(255))
@@ -382,7 +392,7 @@ class ListenerLogin(Base):
     phone: Mapped[str] = mapped_column(String(32))
     phone_code_hash: Mapped[str] = mapped_column(String(255))
     # The half-logged-in session string between steps, sealed by app.vault.
-    secret: Mapped[bytes] = mapped_column(LargeBinary)
+    secret: Mapped[bytes] = _sealed_secret()
     # app.listener.connection.LoginStep (code / password)
     step: Mapped[str] = mapped_column(String(16))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

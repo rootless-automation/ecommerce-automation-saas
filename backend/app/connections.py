@@ -3,8 +3,16 @@ dashboard session, an API key), which the system uses to call it as them.
 
 Credentials are sealed by the vault when saved and opened only where they are used (to
 call the merchant). Nothing here returns them; callers get a ConnectionView.
+
+The sealed secret is read from the database as seldom as can be: a Daraz session is about
+19 KB, a draft's links each need it, and what the database sends counts against its plan
+(docs/research/database-egress-after-the-health-check-fix.md). The process holds each
+connection's secret as it last read or wrote it, still sealed, and asks the database only
+for the stored secret's digest: the secret itself is read again only when another process
+has changed it. A row read for its status carries no secret (app.models).
 """
 
+import hashlib
 import json
 import logging
 import uuid
@@ -13,10 +21,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import ColumnElement, delete, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
 
 from app.jobs import Jobs
 from app.links.merchants import (
@@ -87,13 +94,29 @@ def _view(merchant: str, row: MerchantConnection | None) -> ConnectionView:
 
 
 async def _row(db: AsyncSession, user_id: uuid.UUID, merchant: str) -> MerchantConnection | None:
+    """The connection as stored now, without its secret."""
     return await db.scalar(
         select(MerchantConnection)
         .where(MerchantConnection.user_id == user_id, MerchantConnection.merchant == merchant)
-        # As stored now, even if `db` read the row before: its credentials may have
-        # been refreshed since.
+        # Even if `db` read the row before: it may have changed since.
         .execution_options(populate_existing=True)
     )
+
+
+# Each connection's secret as this process last read or wrote it, still sealed (nothing
+# opened is kept), by operator and merchant. It is used only after the database has said
+# that the stored secret has this digest, so a copy that fell behind (another process
+# refreshed the cookies, the operator pasted new ones) is never used: it is read again.
+_held: dict[tuple[uuid.UUID, str], bytes] = {}
+
+
+def _digest(sealed: bytes) -> str:
+    """As Postgres's md5() gives it."""
+    return hashlib.md5(sealed, usedforsecurity=False).hexdigest()
+
+
+def _hold(user_id: uuid.UUID, merchant: str, sealed: bytes) -> None:
+    _held[(user_id, merchant)] = sealed
 
 
 async def view(db: AsyncSession, user_id: uuid.UUID, adapter: MerchantAdapter) -> ConnectionView:
@@ -105,12 +128,9 @@ async def of_every_operator(
 ) -> list[tuple[uuid.UUID, ConnectionView]]:
     """Each operator's connection to each of these merchants, connected or not."""
     users = list(await db.scalars(select(User.id).order_by(User.created_at, User.id)))
-    # Without the credentials: the health check asks this every few seconds, and a view
-    # shows none of them. Reading `secret` from one of these rows raises.
-    without_secret = select(MerchantConnection).options(
-        defer(MerchantConnection.secret, raiseload=True)
-    )
-    rows = {(row.user_id, row.merchant): row for row in await db.scalars(without_secret)}
+    rows = {
+        (row.user_id, row.merchant): row for row in await db.scalars(select(MerchantConnection))
+    }
     return [
         (user_id, _view(adapter.id, rows.get((user_id, adapter.id))))
         for user_id in users
@@ -144,19 +164,19 @@ async def save(
         "expired_at": None,
         "alerted_at": None,
     }
-    row = await db.scalar(
+    await db.execute(
         insert(MerchantConnection)
         .values(id=uuid.uuid4(), user_id=user_id, merchant=adapter.id, **fresh)
         .on_conflict_do_update(
             index_elements=[MerchantConnection.user_id, MerchantConnection.merchant],
             set_=fresh,
         )
-        .returning(MerchantConnection)
     )
     await _forget_affiliate_links(db, user_id, adapter.id)
     await db.commit()
+    _hold(user_id, adapter.id, secret)
     await _report_skipped(db, jobs, user_id, adapter.id)
-    return _view(adapter.id, row)
+    return await view(db, user_id, adapter)
 
 
 async def credentials(
@@ -170,13 +190,44 @@ async def credentials(
     """The operator's credentials for the merchant, opened for a call to it, and when they
     were saved (which identifies them). Raises NotConnected, or with `refuse_expired`,
     KnownExpired for credentials already found expired."""
-    row = await _row(db, user_id, merchant)
+    # One statement says what the connection is now and which secret is stored; the
+    # secret itself comes with a second one only if this process doesn't hold it.
+    row = (
+        await db.execute(
+            select(
+                MerchantConnection.id,
+                MerchantConnection.status,
+                MerchantConnection.connected_at,
+                func.md5(MerchantConnection.secret),
+            ).where(MerchantConnection.user_id == user_id, MerchantConnection.merchant == merchant)
+        )
+    ).one_or_none()
     if row is None:
         raise NotConnected
-    if refuse_expired and row.status == ConnectionState.EXPIRED.value:
+    connection_id, status, connected_at, digest = row
+    held = _held.get((user_id, merchant))
+    if held is not None and _digest(held) == digest:
+        sealed = held
+    else:
+        # Read with what it belongs to, in one statement: new credentials saved since
+        # the statement above come with their own `connected_at`.
+        row = (
+            await db.execute(
+                select(
+                    MerchantConnection.status,
+                    MerchantConnection.connected_at,
+                    MerchantConnection.secret,
+                ).where(MerchantConnection.id == connection_id)
+            )
+        ).one_or_none()
+        if row is None:
+            raise NotConnected
+        status, connected_at, sealed = row
+        _hold(user_id, merchant, sealed)
+    if refuse_expired and status == ConnectionState.EXPIRED.value:
         raise KnownExpired
-    opened = vault.open(row.secret, context=_context(user_id, merchant))
-    return json.loads(opened), row.connected_at
+    opened = vault.open(sealed, context=_context(user_id, merchant))
+    return json.loads(opened), connected_at
 
 
 async def refresh(
@@ -191,32 +242,54 @@ async def refresh(
     credentials saved at `connected_at`, and commit; returns them as they are now. They
     stay the same connection: its status, the time it was saved and the operator's cached
     affiliate links are kept. None if new credentials were saved meanwhile (the change is
-    not theirs). The row is locked and read again while it changes, so two answers at
-    once both count. If it fails, nothing of it stays in `db`'s transaction."""
+    not theirs). The row is locked while it changes, and the change is made to the secret
+    stored then, so two answers at once both count. If it fails, nothing of it stays in
+    `db`'s transaction."""
     try:
-        row = await db.scalar(
-            select(MerchantConnection)
-            .where(
-                MerchantConnection.user_id == user_id,
-                MerchantConnection.merchant == merchant,
-                MerchantConnection.connected_at == connected_at,
+        row = (
+            await db.execute(
+                select(MerchantConnection.id, func.md5(MerchantConnection.secret))
+                .where(
+                    MerchantConnection.user_id == user_id,
+                    MerchantConnection.merchant == merchant,
+                    MerchantConnection.connected_at == connected_at,
+                )
+                .with_for_update()
             )
-            .with_for_update()
-            # As stored now, not as `db` read it before the call to the merchant.
-            .execution_options(populate_existing=True)
-        )
+        ).one_or_none()
         if row is None:
             await db.rollback()
             return None
+        connection_id, digest = row
         context = _context(user_id, merchant)
-        stored: Credentials = json.loads(vault.open(row.secret, context=context))
+        held = _held.get((user_id, merchant))
+        if held is not None and _digest(held) == digest:
+            sealed = held
+        else:
+            # The row is locked: this is the secret the digest was of.
+            read = await db.scalar(
+                select(MerchantConnection.secret).where(MerchantConnection.id == connection_id)
+            )
+            if read is None:
+                await db.rollback()
+                return None
+            sealed = read
+        stored: Credentials = json.loads(vault.open(sealed, context=context))
         changed = change(stored)
         if changed != stored:
-            row.secret = vault.seal(json.dumps(changed).encode(), context=context)
+            sealed = vault.seal(json.dumps(changed).encode(), context=context)
+            # The secret goes to the database and is not asked back.
+            await db.execute(
+                update(MerchantConnection)
+                .where(MerchantConnection.id == connection_id)
+                .values(secret=sealed)
+            )
         await db.commit()
     except Exception:
         await db.rollback()
         raise
+    # Held only once it is stored: the next use finds it by its digest, without a read.
+    _hold(user_id, merchant, sealed)
     return changed
 
 
@@ -433,6 +506,7 @@ async def disconnect(db: AsyncSession, user_id: uuid.UUID, adapter: MerchantAdap
     )
     await _forget_affiliate_links(db, user_id, adapter.id)
     await db.commit()
+    _held.pop((user_id, adapter.id), None)
 
 
 async def _forget_affiliate_links(db: AsyncSession, user_id: uuid.UUID, merchant: str) -> None:
