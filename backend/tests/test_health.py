@@ -1,4 +1,8 @@
+from typing import Any
+
 import httpx
+from fastapi import FastAPI
+from sqlalchemy import event
 
 from app.config import Settings
 from app.main import create_app
@@ -30,3 +34,25 @@ async def test_health_reports_an_unreachable_database(settings: Settings) -> Non
 
     assert response.status_code == 503
     assert response.json() == {"status": "error", "database": "unreachable"}
+
+
+async def test_health_reads_no_credentials_from_the_database(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    """The check runs every few seconds; the sealed secrets are the bulk of those rows."""
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        statements.append(statement)
+
+    engine = app.state.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = await client.get("/health")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert response.status_code == 200
+    read = [s for s in statements if "_connections" in s]
+    assert len(read) == 2
+    assert not [s for s in read if "secret" in s]
