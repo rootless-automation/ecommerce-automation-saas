@@ -146,6 +146,11 @@ class Settings(DatabaseSettings):
     # soon; the 15-minute margin keeps a tick that comes a little early from skipping a
     # check until the next one.
     connection_check_due_after_seconds: float = 60 * 60 - 15 * 60
+    # A session check the merchant didn't answer (it was down, or answered with an error)
+    # proves nothing, so the connection stays due. It is asked again only after this
+    # long: without the pause every tick, a minute apart, would call the merchant again
+    # for as long as it has trouble.
+    connection_check_retry_after_seconds: float = 10 * 60
 
     # The system owner's Telegram user ID: the bot tells them about access requests from
     # the portal's login page. Unset, requests are only kept (`python -m app.cli

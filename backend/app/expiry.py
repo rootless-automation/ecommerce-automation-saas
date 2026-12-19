@@ -3,6 +3,7 @@ operator chat once a connection is found expired (by that check, a conversion, o
 connection). New credentials end the expiry, and the next one alerts again."""
 
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -42,13 +43,29 @@ def alert_text(name: str, reason: str | None) -> str:
     return "\n".join(lines)
 
 
+# When a connection's session check last got no answer (time.monotonic()), by connection:
+# it is still due, and is asked again only after a pause (`queue_due`). Kept in the
+# process, which is the only one that checks (docs/deployment-production.md, "One
+# instance only"); after a restart the next tick simply checks again.
+_unanswered: dict[uuid.UUID, float] = {}
+
+
 async def queue_due(
-    sessionmaker: async_sessionmaker[AsyncSession], jobs: Jobs, *, check_due_after: timedelta
+    sessionmaker: async_sessionmaker[AsyncSession],
+    jobs: Jobs,
+    *,
+    check_due_after: timedelta,
+    retry_after: timedelta,
 ) -> None:
     """Queue what /tick runs: a session check for each active connection without proof
     that it works for `check_due_after` (saved, checked, or a link made with it), and any
-    expiry alert not sent yet (its job gave up, or was never queued)."""
+    expiry alert not sent yet (its job gave up, or was never queued). A check that got no
+    answer is not queued again for `retry_after`."""
     cutoff = datetime.now(UTC) - check_due_after
+    asked_since = time.monotonic() - retry_after.total_seconds()
+    for connection_id, asked_at in list(_unanswered.items()):
+        if asked_at <= asked_since:
+            del _unanswered[connection_id]
     async with sessionmaker() as db:
         due = list(
             await db.scalars(
@@ -72,14 +89,18 @@ async def queue_due(
                 )
             )
         )
+    waiting = [connection_id for connection_id in due if connection_id in _unanswered]
+    due = [connection_id for connection_id in due if connection_id not in _unanswered]
     for connection_id in due:
         await jobs.defer_check_connection(connection_id)
+    if waiting:
+        logger.info("%d session checks wait after getting no answer", len(waiting))
     for connection_id in unalerted:
         await jobs.defer_expiry_alert(connection_id)
     logger.info("tick queued %d session checks and %d alerts", len(due), len(unalerted))
 
 
-# Not retried: whatever goes wrong, the next tick checks again.
+# Not retried: whatever goes wrong, a later tick checks again (`queue_due`).
 @tasks.task(name="check_connection", pass_context=True)
 async def check_connection_job(context: procrastinate.JobContext, connection_id: str) -> None:
     """Check that an active merchant connection's session still works; an expired one is
@@ -111,6 +132,7 @@ async def check_connection_job(context: procrastinate.JobContext, connection_id:
                         return
                     except (VaultLocked, VaultError):
                         logger.exception("merchant connection could not be opened for its check")
+                        _unanswered[row.id] = time.monotonic()
                         return
                     # No transaction stays open during the call to the merchant.
                     await db.commit()
@@ -119,6 +141,7 @@ async def check_connection_job(context: procrastinate.JobContext, connection_id:
                         refresh=connections.refresher(db, vault, user_id, merchant, connected_at),
                     )
             except ConnectionExpired as expired:
+                _unanswered.pop(row.id, None)
                 logger.info("session check found the connection expired")
                 await connections.record_expired(
                     db, jobs, user_id, merchant, connected_at, str(expired)
@@ -126,10 +149,13 @@ async def check_connection_job(context: procrastinate.JobContext, connection_id:
                 return
             except SessionCheckFailed as failed:
                 logger.warning("session check got no answer: %s", failed.reason)
+                _unanswered[row.id] = time.monotonic()
                 return
             except Exception:
                 logger.exception("unexpected error in the session check")
+                _unanswered[row.id] = time.monotonic()
                 return
+            _unanswered.pop(row.id, None)
             await connections.record_checked(db, user_id, merchant, connected_at)
             logger.info("session check found the connection working")
 

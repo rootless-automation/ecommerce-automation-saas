@@ -2,6 +2,7 @@
 connection every hour, and an expiry, found by that check or by a conversion, brings
 one alert in the operator chat until fresh cookies are pasted."""
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -202,6 +203,45 @@ async def test_a_session_check_daraz_does_not_answer_leaves_the_connection_as_it
     assert connection["status"] == "active"
     assert connection["last_checked_at"] is None
     assert alerts(fake_telegram) == []
+
+
+@pytest.mark.settings(
+    connection_check_due_after_seconds=0, connection_check_retry_after_seconds=0.3
+)
+async def test_a_session_check_daraz_did_not_answer_is_asked_again_only_after_a_pause(
+    client: httpx.AsyncClient, run_jobs: RunJobs, log_in: LogIn, fake_daraz: FakeDaraz
+) -> None:
+    operator = await log_in(OPERATOR_TELEGRAM_ID)
+    await connect(operator, fake_daraz, SESSION)
+    fake_daraz.fail_next(503)
+
+    await tick(client, run_jobs)
+    await tick(client, run_jobs)
+    await tick(client, run_jobs)
+
+    # The ticks in between (a minute apart, in production) leave Daraz alone.
+    assert len(fake_daraz.session_checks) == 1
+
+    await asyncio.sleep(0.3)
+    await tick(client, run_jobs)
+
+    assert len(fake_daraz.session_checks) == 2
+    assert (await operator.daraz_connection()).json()["last_checked_at"] is not None
+
+
+@pytest.mark.settings(
+    connection_check_due_after_seconds=0, connection_check_retry_after_seconds=600
+)
+async def test_an_answered_session_check_is_not_held_back_by_an_earlier_unanswered_one(
+    client: httpx.AsyncClient, run_jobs: RunJobs, log_in: LogIn, fake_daraz: FakeDaraz
+) -> None:
+    await connect(await log_in(OPERATOR_TELEGRAM_ID), fake_daraz, SESSION)
+
+    await tick(client, run_jobs)
+    await tick(client, run_jobs)
+
+    # Each answered check is followed by the next as soon as it is due.
+    assert len(fake_daraz.session_checks) == 2
 
 
 @CHECK_AT_EVERY_TICK

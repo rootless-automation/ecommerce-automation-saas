@@ -192,5 +192,13 @@ two **Destination channels**, the statements that return a post went from 7 to 3
 previewing and from 7 to 1 while publishing, and each of the old ones returned every copy.
 The round-trip budget of `tests/test_round_trips.py` is unchanged.
 
+The third change, the **session check** retry, is on the same branch too. A check that
+gets no answer (the merchant is down or answers with an error, or the connection can't be
+opened) is asked again only after `connection_check_retry_after_seconds`, 10 minutes by
+default, where every tick used to queue it again a minute later. The pause is remembered
+in the process, which is the only one that checks, so it needs no column: after a restart
+the next tick checks again. An answered check clears it. Since the first change these
+checks read no secret, so this one saves calls to the merchant more than egress.
+
 Still to do after release: measure the `merchant_connections` and `drafts` statements
-again over an hour, then decide on changes 3 and 4.
+again over an hour, then decide on change 4, the health probe.
