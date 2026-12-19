@@ -152,6 +152,12 @@ class Settings(DatabaseSettings):
     # for as long as it has trouble.
     connection_check_retry_after_seconds: float = 10 * 60
 
+    # GET /health reuses what it last read about the operators' connections and master
+    # channels for this long. The host calls it every few seconds to see whether the
+    # process is up, and reading every operator's rows that often is egress and load for
+    # a report people look at now and then. Whether the database is reachable is asked
+    # at every call all the same.
+    health_report_reuse_seconds: float = 30
     # The system owner's Telegram user ID: the bot tells them about access requests from
     # the portal's login page. Unset, requests are only kept (`python -m app.cli
     # access-requests` lists them). The owner must have started a chat with the bot.

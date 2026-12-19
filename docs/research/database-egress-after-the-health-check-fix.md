@@ -200,5 +200,13 @@ in the process, which is the only one that checks, so it needs no column: after 
 the next tick checks again. An answered check clears it. Since the first change these
 checks read no secret, so this one saves calls to the merchant more than egress.
 
+The fourth change, the **health** probe, completes the list on the same branch. `/health`
+keeps one address, so neither `render.yaml` nor the cron-job.org monitor changes. Each
+call still asks the database `SELECT 1`, which is all Render's probe needs. The report on
+the operators' connections and master channels is read at most once in
+`health_report_reuse_seconds`, 30 by default, and reused meanwhile; whether a listener is
+listening is the process's own knowledge and stays as of now. A database that can't be
+reached is reported at once, whatever was read before.
+
 Still to do after release: measure the `merchant_connections` and `drafts` statements
-again over an hour, then decide on change 4, the health probe.
+again over an hour, to see what the four changes removed together.

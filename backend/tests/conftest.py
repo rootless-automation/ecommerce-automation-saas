@@ -90,6 +90,9 @@ def settings(database_url: str, request: pytest.FixtureRequest) -> Settings:
         jobs_run_worker=False,
         # Retry transient failures immediately so tests don't wait on backoff.
         jobs_retry_base_delay_seconds=0,
+        # /health reads the operators' connections at every call, unless a test is about
+        # reusing what it read.
+        health_report_reuse_seconds=0,
         # A session check that got no answer is asked again at the next tick, unless a
         # test is about the pause.
         connection_check_retry_after_seconds=0,
