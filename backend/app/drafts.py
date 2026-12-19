@@ -5,9 +5,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from sqlalchemy import func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
+from sqlalchemy.orm.interfaces import ORMOption
 
 from app.models import Draft, TelegramUpdate
 from app.publishing_settings import ApprovalMode
@@ -15,6 +17,43 @@ from app.telegram.client import TelegramClient
 from app.telegram.updates import ForwardedContent
 
 logger = logging.getLogger(__name__)
+
+
+# What a draft row holds besides the post itself. The post is there up to three times (as
+# forwarded, processed and publishable), and what the database sends counts against its
+# plan (docs/research/database-egress-after-the-health-check-fix.md): a step that needs
+# only where the draft stands loads it `without_content`, and one that publishes it reads
+# the one copy it sends (`content_to_publish`).
+_CONTENT = (Draft.forwarded_content, Draft.processed_content, Draft.publishable_content)
+_STATE = tuple(
+    column.key for column in Draft.__table__.columns if column.key not in {c.key for c in _CONTENT}
+)
+
+
+def without_content() -> list[ORMOption]:
+    """Options that load a draft without its post. Reading the post from a draft loaded
+    so raises."""
+    return [defer(column, raiseload=True) for column in _CONTENT]
+
+
+async def lock_again(session: AsyncSession, draft: Draft) -> None:
+    """Take the draft's row lock again after a commit released it, and see where the
+    draft stands now. The post is not read again: the caller has it."""
+    await session.refresh(draft, attribute_names=_STATE, with_for_update=True)
+
+
+# The draft's post as it is published, as one column: the publishable one, or what there
+# is of it before its links are converted.
+CONTENT_TO_PUBLISH = func.coalesce(
+    Draft.publishable_content, Draft.processed_content, Draft.forwarded_content
+)
+
+
+async def content_to_publish(db: AsyncSession, draft_id: uuid.UUID) -> ForwardedContent | None:
+    """The draft's post as it is published (CONTENT_TO_PUBLISH). None if the draft is
+    gone."""
+    content = await db.scalar(select(CONTENT_TO_PUBLISH).where(Draft.id == draft_id))
+    return None if content is None else ForwardedContent.from_json(content)
 
 
 class DraftStatus(StrEnum):
@@ -154,11 +193,21 @@ async def record_album_part(
         # The album was already closed (the hard limit passed): this part starts a
         # draft of its own.
         logger.warning("album part arrived after its album closed")
-    draft = (await session.scalars(select(Draft).where(collecting).with_for_update())).one()
-    draft.album_parts = [
-        *draft.album_parts,
-        {"message_id": message_id, "content": content.to_json()},
-    ]
+    # The parts so far stay in the database: this one is appended there, under the lock.
+    draft = (
+        await session.scalars(
+            select(Draft)
+            .where(collecting)
+            .options(defer(Draft.album_parts, raiseload=True))
+            .with_for_update()
+        )
+    ).one()
+    part = {"message_id": message_id, "content": content.to_json()}
+    await session.execute(
+        update(Draft)
+        .where(Draft.id == draft.id)
+        .values(album_parts=Draft.album_parts.concat(literal([part], JSONB)))
+    )
     draft.last_part_at = datetime.now(UTC)
     if listened_channel_id is not None and draft.listened_channel_id is None:
         # A listened part arriving after a part that wasn't matched: the album is listened.

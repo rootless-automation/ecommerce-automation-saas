@@ -50,3 +50,5 @@ Many-to-one to [`users`](user.md), `ON DELETE CASCADE`.
 ## Notes
 
 Every update that records what a call to the merchant showed is conditional on `connected_at`, so credentials replaced during the call are not marked with the old ones' result (`backend/app/connections.py` `_record`). The secret is never returned by any API.
+
+The `secret` is not loaded with the row: the model marks it deferred, and reading it from a row loaded without it raises (`backend/app/models.py` `_sealed_secret`). Only `backend/app/connections.py` reads it, and seldom: the process holds each connection's secret as it last read or wrote it, still sealed, and `credentials` and `refresh` ask the database for `md5(secret)` to learn whether the held copy is still the stored one. The secret is read again only when it is not, which is after a start or when another process changed it. A Daraz session is about 19 KB, and reading it for every link was most of the database's egress (`docs/research/database-egress-after-the-health-check-fix.md`).

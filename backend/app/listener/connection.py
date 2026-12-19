@@ -20,7 +20,7 @@ from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
+from sqlalchemy.orm import undefer
 
 from app.identity import TELEGRAM
 from app.jobs import Jobs
@@ -131,19 +131,26 @@ def _normalised_phone(phone: str) -> str:
 _FRESH = {"populate_existing": True}
 
 
-async def _connection(db: AsyncSession, user_id: uuid.UUID) -> ListenerConnection | None:
-    return await db.scalar(
-        select(ListenerConnection)
-        .where(ListenerConnection.user_id == user_id)
-        .execution_options(**_FRESH)
-    )
+async def _connection(
+    db: AsyncSession, user_id: uuid.UUID, *, with_session: bool = False
+) -> ListenerConnection | None:
+    """The operator's listener connection; with its sealed session only if asked for (to
+    open it): a row read for its status carries none (app.models)."""
+    found = select(ListenerConnection).where(ListenerConnection.user_id == user_id)
+    if with_session:
+        found = found.options(undefer(ListenerConnection.secret))
+    return await db.scalar(found.execution_options(**_FRESH))
 
 
-async def _pending(db: AsyncSession, user_id: uuid.UUID) -> ListenerLogin | None:
-    """The operator's login in progress, if it hasn't run out of time."""
-    login = await db.scalar(
-        select(ListenerLogin).where(ListenerLogin.user_id == user_id).execution_options(**_FRESH)
-    )
+async def _pending(
+    db: AsyncSession, user_id: uuid.UUID, *, with_session: bool = False
+) -> ListenerLogin | None:
+    """The operator's login in progress, if it hasn't run out of time; with its sealed
+    session only if asked for."""
+    found = select(ListenerLogin).where(ListenerLogin.user_id == user_id)
+    if with_session:
+        found = found.options(undefer(ListenerLogin.secret))
+    login = await db.scalar(found.execution_options(**_FRESH))
     if login is None or login.expires_at <= datetime.now(UTC):
         return None
     return login
@@ -175,12 +182,7 @@ async def view(db: AsyncSession, user_id: uuid.UUID) -> ListenerView:
 async def of_every_operator(db: AsyncSession) -> list[tuple[uuid.UUID, ListenerView]]:
     """Each operator's listener connection, connected or not (logins in progress left out)."""
     users = list(await db.scalars(select(User.id).order_by(User.created_at, User.id)))
-    # Without the session: the health check asks this every few seconds, and a view shows
-    # none of it. Reading `secret` from one of these rows raises.
-    without_secret = select(ListenerConnection).options(
-        defer(ListenerConnection.secret, raiseload=True)
-    )
-    rows = {row.user_id: row for row in await db.scalars(without_secret)}
+    rows = {row.user_id: row for row in await db.scalars(select(ListenerConnection))}
     return [(user_id, _view(rows.get(user_id), None)) for user_id in users]
 
 
@@ -219,7 +221,7 @@ async def _step(
     db: AsyncSession, vault: Vault, user_id: uuid.UUID, step: LoginStep
 ) -> tuple[ListenerLogin, str]:
     """The login waiting for this step, and its session opened. Raises LoginNotStarted."""
-    login = await _pending(db, user_id)
+    login = await _pending(db, user_id, with_session=True)
     if login is None or login.step != step.value:
         raise LoginNotStarted
     try:
@@ -287,7 +289,7 @@ async def _connect(
         await db.commit()
         await _log_out_quietly(mtproto, signed_in.session)
         raise AccountTaken
-    previous = await _connection(db, user_id)
+    previous = await _connection(db, user_id, with_session=True)
     replaced: str | None = None
     if previous is not None and previous.telegram_user_id != account.telegram_user_id:
         replaced = _opened(vault, previous)
@@ -352,7 +354,7 @@ async def owner_of_account(db: AsyncSession, telegram_user_id: int) -> uuid.UUID
 async def active_session(db: AsyncSession, vault: Vault, user_id: uuid.UUID) -> ActiveSession:
     """The operator's listener connection, opened for a call to Telegram. Raises
     ListenerNotConnected, or ListenerExpired when it expired or can't be opened."""
-    row = await _connection(db, user_id)
+    row = await _connection(db, user_id, with_session=True)
     if row is None:
         raise ListenerNotConnected
     if row.status != ListenerState.ACTIVE.value:
@@ -395,7 +397,7 @@ async def cancel_login(db: AsyncSession, user_id: uuid.UUID) -> None:
 async def disconnect(db: AsyncSession, vault: Vault, mtproto: Mtproto, user_id: uuid.UUID) -> None:
     """Disconnect and wipe: the session is logged out on Telegram (if it can be) and
     deleted, with any login in progress."""
-    row = await _connection(db, user_id)
+    row = await _connection(db, user_id, with_session=True)
     session = _opened(vault, row) if row is not None else None
     await db.execute(delete(ListenerConnection).where(ListenerConnection.user_id == user_id))
     await db.execute(delete(ListenerLogin).where(ListenerLogin.user_id == user_id))

@@ -582,6 +582,8 @@ operator's listener status, with when it last received a post and when it expire
 `listening`: whether it is connected to Telegram right now, and each operator's master
 channel status. `active` with `listening: false`
 for more than a few minutes means posts aren't being picked up.
+What it shows about connections and master channels can be up to 30 seconds old;
+whether the database is reachable and whether a listener is listening are as of now.
 
 **Stopping the system:** `docker compose --profile tunnel down`. The database is kept.
 Adding `-v` wipes it, after which every operator must be allowlisted again (A5) and log
