@@ -38,3 +38,5 @@ One-to-one with [`users`](user.md), `ON DELETE CASCADE`.
 ## Notes
 
 An expired login is ignored on read but stays in the table until the next start, success, cancel or disconnect.
+
+The `secret` is not loaded with the row: the model marks it deferred, and reading it from a row loaded without it raises (`backend/app/models.py` `_sealed_secret`). `backend/app/listener/connection.py` asks for it by name where it opens the session (`with_session=True`).

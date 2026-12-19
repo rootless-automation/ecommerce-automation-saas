@@ -77,9 +77,9 @@ async def test_the_session_is_stored_encrypted(
 
     [session] = fake_mtproto.signed_in_sessions()
     async with app.state.sessionmaker() as db:
-        row = await db.scalar(select(ListenerConnection))
-    assert row is not None
-    assert session.encode() not in row.secret
+        secret = await db.scalar(select(ListenerConnection.secret))
+    assert secret is not None
+    assert session.encode() not in secret
 
 
 async def test_an_account_with_2fa_asks_for_the_password(

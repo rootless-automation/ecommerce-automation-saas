@@ -312,7 +312,9 @@ async def _acknowledge(
     draft up, and the draft is shown as soon as it is ready. False when
     the draft is not waiting for that."""
     async with sessionmaker() as db:
-        draft = await db.get(Draft, draft_id, with_for_update=True)
+        draft = await db.get(
+            Draft, draft_id, with_for_update=True, options=drafts.without_content()
+        )
         if draft is None or draft.status != drafts.DraftStatus.CONVERTING:
             return False
         if draft.summary_message_id is not None:
@@ -470,14 +472,14 @@ async def _show(
         await session.commit()
         logger.info("preview sent")
         # The commit released the row lock; take it again for the next step.
-        await session.refresh(draft, with_for_update=True)
+        await drafts.lock_again(session, draft)
     elif draft.publishable_content != content.to_json():
         with telegram_tasks.permanent_errors_ignored("preview not edited"):
             await drafts.edit_post(telegram, chat_id, draft.preview_message_ids, content)
         draft.publishable_content = content.to_json()
         await session.commit()
         logger.info("preview updated")
-        await session.refresh(draft, with_for_update=True)
+        await drafts.lock_again(session, draft)
     lines = [*await _heading(session, draft), *link_summary(links, adapters)]
     if draft.summary_message_id is not None and not await _edit_summary(
         telegram, draft, lines, failed_links=failed
@@ -493,7 +495,7 @@ async def _show(
             failed_links=failed,
         )
         await session.commit()
-        await session.refresh(draft, with_for_update=True)
+        await drafts.lock_again(session, draft)
     if draft.ack_message_id is not None:
         # The preview and summary take the acknowledgement's place.
         with telegram_tasks.permanent_errors_ignored("acknowledgement not deleted"):
@@ -661,7 +663,7 @@ async def _act(db: AsyncSession, jobs: Jobs, press: ButtonPress) -> str:
     if action not in (PUBLISH, PUBLISH_ANYWAY, RETRY, REJECT):
         return GONE
     # Lock the draft so two presses (a double tap) are decided one after the other.
-    draft = await db.get(Draft, draft_id, with_for_update=True)
+    draft = await db.get(Draft, draft_id, with_for_update=True, options=drafts.without_content())
     if draft is None:
         await db.rollback()
         return GONE
@@ -788,7 +790,9 @@ async def redraw_summary_job(context: procrastinate.JobContext, draft_id: str) -
     sessionmaker: async_sessionmaker[AsyncSession] = dependencies["sessionmaker"]
     telegram: TelegramClient = dependencies["telegram"]
     async with sessionmaker() as db:
-        draft = await db.get(Draft, uuid.UUID(draft_id), with_for_update=True)
+        draft = await db.get(
+            Draft, uuid.UUID(draft_id), with_for_update=True, options=drafts.without_content()
+        )
         if (
             draft is None
             or draft.status != drafts.DraftStatus.READY

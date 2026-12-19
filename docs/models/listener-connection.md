@@ -48,3 +48,5 @@ One-to-one with [`users`](user.md), `ON DELETE CASCADE`.
 ## Notes
 
 The session string gives full control of the Telegram account, so it is never stored in the clear or returned. The unique constraint on `telegram_user_id` is also what resolves two operators connecting the same account at once.
+
+The `secret` is not loaded with the row: the model marks it deferred, and reading it from a row loaded without it raises (`backend/app/models.py` `_sealed_secret`). `backend/app/listener/connection.py` asks for it by name where it opens the session (`with_session=True`).
