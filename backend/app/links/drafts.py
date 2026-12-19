@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import defer
 
 from app import duplicates
 from app.drafts import DraftStatus
@@ -46,17 +47,34 @@ async def process_links(
     is returned, and the caller skips the post. A Freebie link beside a product or Page
     link was taken out, and is stored as such."""
     async with sessionmaker() as db:
-        draft = await db.get(Draft, draft_id)
-        if draft is None or draft.status != DraftStatus.CONVERTING:
+        found = (
+            await db.execute(
+                select(
+                    Draft.status,
+                    Draft.processed_content.is_not(None).label("processed"),
+                    Draft.forwarded_content,
+                ).where(Draft.id == draft_id)
+            )
+        ).one_or_none()
+        if found is None or found.status != DraftStatus.CONVERTING:
             return None
-        if draft.processed_content is not None:
+        if found.processed:
             return None
-        forwarded = ForwardedContent.from_json(draft.forwarded_content)
+        forwarded = ForwardedContent.from_json(found.forwarded_content)
     processed = await pipeline.process(forwarded, adapters=adapters, expander=expander)
     if (skip := processed.skip) is not None:
         return SkippedPost(skip, processed.freebie_link)
     async with sessionmaker() as db:
-        draft = await db.get(Draft, draft_id, with_for_update=True)
+        # Without the post as forwarded, read above; what is processed is not there yet.
+        draft = await db.get(
+            Draft,
+            draft_id,
+            with_for_update=True,
+            options=[
+                defer(Draft.forwarded_content, raiseload=True),
+                defer(Draft.publishable_content, raiseload=True),
+            ],
+        )
         if draft is None or draft.status != DraftStatus.CONVERTING:
             return None
         if draft.processed_content is not None:

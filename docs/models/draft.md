@@ -69,7 +69,7 @@ A forwarded or listened post waiting to be converted, reviewed and published. It
 | Update | A review button moves the draft to `publishing` or back to `converting` (retry) | `backend/app/review.py` `_act`; `backend/app/publishing.py` `start` |
 | Delete | The operator rejects the draft | `backend/app/review.py` `_act` |
 | Read | Find drafts left in `publishing` to resume at startup and on each tick | `backend/app/publishing.py` `resume_interrupted` |
-| Read | Read the content to send and the summary to update | `backend/app/publishing.py` `claim_next`, `show_progress` |
+| Read | Read the content to send, once per job, and the summary to update | `backend/app/publishing.py` `post_auto_published`, `_content`, `show_progress` |
 | Delete | Publishing finished: the result is reported and the draft is deleted | `backend/app/publishing.py` `finish` |
 
 ## Notes
@@ -77,3 +77,4 @@ A forwarded or listened post waiting to be converted, reviewed and published. It
 - Partial unique index `uq_drafts_collecting_album` on `(user_id, media_group_id) WHERE status = 'collecting'`: one collecting draft per operator and album.
 - `DraftStatus` also defines `published`, `partially_published`, `failed`, `unconfirmed` and `rejected`. These are final outcomes that are logged as the row is deleted and are never stored.
 - Migration `0002` moved update deduplication off this table with raw SQL (the dropped `source_update_id` column).
+- The three content columns hold the post up to three times, so code that needs only where the draft stands loads it without them (`backend/app/drafts.py` `without_content`; reading the post from a draft loaded so raises), and publishing reads the one copy it sends (`CONTENT_TO_PUBLISH`, `content_to_publish`). An album part is appended to `album_parts` in the database, without reading the earlier parts (`backend/app/drafts.py` `record_album_part`). See `docs/research/database-egress-after-the-health-check-fix.md`.

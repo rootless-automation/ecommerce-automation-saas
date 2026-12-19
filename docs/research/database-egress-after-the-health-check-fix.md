@@ -166,5 +166,31 @@ shows what it removed. What was decided:
 where Daraz sets a cookie between them, reads the secret once after a start; the next
 draft, a session check, the portal's cards, Test connection and `/health` read none.
 
-Still to do after release: measure the `merchant_connections` statements again over an
-hour, then choose among changes 2 to 4.
+The second change, the **Draft** reads, followed on the same branch at the operator's
+request, before a new measurement. What it does:
+
+1. **Publishing.** The post is read once per run of the publish job, with the job's first
+   look at the draft, and every delivery is sent from that copy. `claim_next` reads the
+   deliveries and their channels only. The post cannot change meanwhile: an edit in the
+   master channel counts only while the draft waits for a decision.
+2. **Steps that need only where the draft stands** load it without the post
+   (`drafts.without_content`): the "Converting…" acknowledgement, the button press, the
+   summary redraw, the publish job's progress line and its finish. Conversion reads the
+   draft's status and operator only.
+3. **Processing the links** reads the post as forwarded once, not twice.
+4. **Showing for review** still reads the post, which it sends. Taking the row lock again
+   after a commit no longer reads it again (`drafts.lock_again`).
+5. **An album part** is appended in the database (`album_parts || part`), so the earlier
+   parts are not read back as each part arrives.
+
+Unlike the secrets, the post stays loaded by default: most of the less common paths
+(skipping a post, a hand edit, releasing held drafts) need it, and a path that reads it
+needlessly costs egress, where one that fails to load it would lose a post.
+
+`backend/tests/test_draft_reads.py` holds the tests. For a post with one link published to
+two **Destination channels**, the statements that return a post went from 7 to 3 while
+previewing and from 7 to 1 while publishing, and each of the old ones returned every copy.
+The round-trip budget of `tests/test_round_trips.py` is unchanged.
+
+Still to do after release: measure the `merchant_connections` and `drafts` statements
+again over an hour, then decide on changes 3 and 4.

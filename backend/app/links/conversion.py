@@ -133,7 +133,9 @@ class Converter:
         it comes, so a re-run picks up where this one stopped. No transaction stays open
         during calls to merchants."""
         async with self.sessionmaker() as db:
-            draft = await db.get(Draft, draft_id)
+            draft = (
+                await db.execute(select(Draft.status, Draft.user_id).where(Draft.id == draft_id))
+            ).one_or_none()
             if draft is None or draft.status != DraftStatus.CONVERTING:
                 return
             user_id = draft.user_id

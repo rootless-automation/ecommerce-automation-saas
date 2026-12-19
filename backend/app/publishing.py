@@ -13,7 +13,7 @@ If it still gives up, startup and /tick queue it again (`resume_interrupted`).
 import asyncio
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
@@ -198,6 +198,15 @@ class _Publisher:
     send_timeout: timedelta
     # A channel whose rights check was fine this recently is not checked again.
     rights_check_reuse: timedelta
+    # The post, read once for the job: it no longer changes once publishing has started
+    # (an edit in the master channel counts only while the draft waits for a decision).
+    _post: ForwardedContent | None = field(default=None, init=False)
+
+    async def _content(self, db: AsyncSession) -> ForwardedContent | None:
+        """The post as it is published. None if the draft is gone."""
+        if self._post is None:
+            self._post = await drafts.content_to_publish(db, self.draft_id)
+        return self._post
 
     async def post_auto_published(self) -> None:
         """An auto-published draft is posted in the operator's master channel as its
@@ -208,7 +217,19 @@ class _Publisher:
         (`_report_auto_published`).
         Nothing for a draft recorded without a master channel."""
         async with self.sessionmaker() as db:
-            draft = await db.get(Draft, self.draft_id, with_for_update=True)
+            # Every run of the job starts here: the post comes with this look at the
+            # draft, once, and the deliveries are sent from it (`_content`).
+            found = (
+                await db.execute(
+                    select(Draft, drafts.CONTENT_TO_PUBLISH)
+                    .where(Draft.id == self.draft_id)
+                    .options(*drafts.without_content())
+                    .with_for_update(of=Draft)
+                )
+            ).one_or_none()
+            draft = None if found is None else found[0]
+            if found is not None and found[1] is not None:
+                self._post = ForwardedContent.from_json(found[1])
             if (
                 draft is None
                 or draft.auto_published_from is None
@@ -216,7 +237,9 @@ class _Publisher:
                 or draft.summary_message_id is not None
             ):
                 return
-            content = _publishable(draft)
+            content = await self._content(db)
+            if content is None:
+                return
             chat_id, user_id = draft.review_chat_id, draft.user_id
             assert chat_id is not None
             try:
@@ -272,7 +295,13 @@ class _Publisher:
         """Replace the review buttons with "Publishing…" in the summary. Best effort: it
         never holds up the publishing itself."""
         async with self.sessionmaker() as db:
-            draft = await db.get(Draft, self.draft_id)
+            draft = (
+                await db.execute(
+                    select(Draft.review_chat_id, Draft.summary_message_id).where(
+                        Draft.id == self.draft_id
+                    )
+                )
+            ).one_or_none()
             if draft is None or draft.summary_message_id is None:
                 return
             total = await db.scalar(select(func.count()).where(Delivery.draft_id == self.draft_id))
@@ -307,17 +336,8 @@ class _Publisher:
         async with self.sessionmaker() as db:
             rows = (
                 await db.execute(
-                    select(
-                        Delivery,
-                        Channel,
-                        func.coalesce(
-                            Draft.publishable_content,
-                            Draft.processed_content,
-                            Draft.forwarded_content,
-                        ),
-                    )
+                    select(Delivery, Channel)
                     .outerjoin(Channel, Channel.id == Delivery.channel_id)
-                    .join(Draft, Draft.id == Delivery.draft_id)
                     .where(
                         Delivery.draft_id == self.draft_id,
                         Delivery.status == DeliveryStatus.QUEUED,
@@ -328,7 +348,11 @@ class _Publisher:
             ).all()
             if not rows:
                 return None
-            content = ForwardedContent.from_json(rows[0][2])
+            content = await self._content(db)
+            if content is None:
+                # The draft is gone, and its deliveries with it.
+                await db.rollback()
+                return None
             items = max(1, len(content.media))
 
             def delay(channel: Channel | None) -> float:
@@ -434,7 +458,9 @@ class _Publisher:
         delete the draft with its deliveries. False while a delivery is still sending.
         No Telegram call is made while the draft is locked."""
         async with self.sessionmaker() as db:
-            draft = await db.get(Draft, self.draft_id, with_for_update=True)
+            draft = await db.get(
+                Draft, self.draft_id, with_for_update=True, options=drafts.without_content()
+            )
             if draft is None:
                 return True
             rows = (
@@ -452,7 +478,7 @@ class _Publisher:
             outcome = _draft_outcome(results)
             if draft.auto_published_from is not None:
                 # Auto-published, never shown: the operator gets the result now.
-                await self._report_auto_published(draft, outcome, results)
+                await self._report_auto_published(db, draft, outcome, results)
             elif draft.summary_message_id is not None and draft.review_chat_id is not None:
                 # Queued before the draft goes, and retried on its own: showing the
                 # result never holds up deleting the draft.
@@ -469,7 +495,7 @@ class _Publisher:
         return True
 
     async def _report_auto_published(
-        self, draft: Draft, outcome: DraftStatus, results: list[_Result]
+        self, db: AsyncSession, draft: Draft, outcome: DraftStatus, results: list[_Result]
     ) -> None:
         """Delivered everywhere: one result line. Otherwise the full result, as visible as
         a reviewed draft's (without buttons: the draft is finished).
@@ -478,7 +504,8 @@ class _Publisher:
         if that was never sent (the channel refused it then), the post and the result are
         sent now. A draft recorded without a master channel was never shown: the operator
         chat gets the result line alone, or the post and the full result."""
-        content = _publishable(draft)
+        content = await self._content(db)
+        assert content is not None
         if outcome == DraftStatus.PUBLISHED:
             text = (
                 f"✅ Auto-published {_first_line(content)} from {draft.auto_published_from} "
@@ -538,12 +565,6 @@ def _in_master_channel(draft: Draft) -> bool:
     """The draft is shown in the operator's master channel (not one from before master
     channels, whose review chat is the operator chat)."""
     return draft.review_chat_id is not None and draft.review_chat_id != draft.operator_chat_id
-
-
-def _publishable(draft: Draft) -> ForwardedContent:
-    return ForwardedContent.from_json(
-        draft.publishable_content or draft.processed_content or draft.forwarded_content
-    )
 
 
 def _first_line(content: ForwardedContent, limit: int = 60) -> str:
