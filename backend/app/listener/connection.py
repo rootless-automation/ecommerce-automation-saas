@@ -20,6 +20,7 @@ from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.identity import TELEGRAM
 from app.jobs import Jobs
@@ -174,7 +175,12 @@ async def view(db: AsyncSession, user_id: uuid.UUID) -> ListenerView:
 async def of_every_operator(db: AsyncSession) -> list[tuple[uuid.UUID, ListenerView]]:
     """Each operator's listener connection, connected or not (logins in progress left out)."""
     users = list(await db.scalars(select(User.id).order_by(User.created_at, User.id)))
-    rows = {row.user_id: row for row in await db.scalars(select(ListenerConnection))}
+    # Without the session: the health check asks this every few seconds, and a view shows
+    # none of it. Reading `secret` from one of these rows raises.
+    without_secret = select(ListenerConnection).options(
+        defer(ListenerConnection.secret, raiseload=True)
+    )
+    rows = {row.user_id: row for row in await db.scalars(without_secret)}
     return [(user_id, _view(rows.get(user_id), None)) for user_id in users]
 
 
