@@ -245,7 +245,11 @@ class _TelethonClient:
                         if size is not None and size > max_file_bytes:
                             raise CannotCopy(CopyProblem.TOO_LARGE, f"{size} bytes")
                     mark = await self._client.send_message(
-                        to, marker.compose(token, _url_buttons(messages)), link_preview=False
+                        to,
+                        marker.compose(token, _url_buttons(messages)),
+                        # As written: Telethon would read the JSON as Markdown.
+                        parse_mode=None,
+                        link_preview=False,
                     )
                     sent.append(mark.id)
                     sent += await self._send_copy(messages, to, mark.id, folder)
@@ -268,7 +272,9 @@ class _TelethonClient:
         self, messages: list[Any], to: str | int, reply_to: int, folder: str
     ) -> list[int]:
         """Send the messages' text and media again, as replies to the marker: an album as
-        one album. Files are downloaded into `folder` and uploaded from there."""
+        one album. Files are downloaded into `folder` and uploaded from there. The text
+        goes with the post's own entities and is never parsed (Telethon would read it as
+        Markdown)."""
         with_file = [m for m in messages if _has_file(m)]
         if not with_file:
             first = messages[0]
@@ -278,6 +284,7 @@ class _TelethonClient:
                 to,
                 first.message,
                 formatting_entities=first.entities or [],
+                parse_mode=None,
                 reply_to=reply_to,
                 link_preview=isinstance(first.media, MessageMediaWebPage),
             )
@@ -289,6 +296,7 @@ class _TelethonClient:
                 media[0],
                 caption=with_file[0].message or "",
                 formatting_entities=with_file[0].entities or [],
+                parse_mode=None,
                 reply_to=reply_to,
             )
             return [copied.id]
@@ -297,6 +305,7 @@ class _TelethonClient:
             media,
             caption=[m.message or "" for m in with_file],
             formatting_entities=[m.entities or [] for m in with_file],
+            parse_mode=None,
             reply_to=reply_to,
         )
         return [m.id for m in copies if m is not None]
