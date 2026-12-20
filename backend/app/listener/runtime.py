@@ -122,12 +122,14 @@ class Listener:
         owner's setting."""
         return self._forwarding.copy_protected
 
-    async def record_protected(self, channel: ListenedChannel, is_protected: bool) -> None:
+    def record_protected(self, channel: ListenedChannel, is_protected: bool) -> bool:
         """A listened channel is protected, or not, as Telegram says now (the caller
-        commits): see `protected.record`."""
-        await protected.record(
-            self._jobs, channel, is_protected, copy_available=self.copy_available
-        )
+        commits, then calls `alert_protected` if this returns true): see
+        `protected.record`."""
+        return protected.record(channel, is_protected, copy_available=self.copy_available)
+
+    async def alert_protected(self, user_id: uuid.UUID, channel_id: uuid.UUID) -> None:
+        await protected.alert(self._jobs, user_id, channel_id)
 
     def listening(self, user_id: uuid.UUID) -> bool:
         """The operator's listener is connected to Telegram right now (not reconnecting,

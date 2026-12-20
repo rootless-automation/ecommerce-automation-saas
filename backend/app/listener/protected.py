@@ -35,23 +35,30 @@ def copied(channel: ListenedChannel, *, copy_available: bool) -> bool:
     return channel.copy_protected and copy_available
 
 
-async def record(
-    jobs: Jobs, channel: ListenedChannel, protected: bool, *, copy_available: bool
-) -> None:
+def record(channel: ListenedChannel, protected: bool, *, copy_available: bool) -> bool:
     """The channel's mark follows what Telegram says now (the caller commits). A channel
     being listened to that becomes protected, and is not to be copied, is no longer picked
-    up: its operator is told, once each time it becomes protected."""
+    up: its operator is to be told, once each time it becomes protected. Returns whether
+    to tell them: with `alert`, once the change is committed (the alert's job reads the
+    channel, and would say nothing of a mark it can't see yet)."""
     if channel.protected == protected:
-        return
+        return False
     channel.protected = protected
     with log_context(operator_id=channel.user_id, chat_id=channel.chat_id):
         if not protected:
             logger.info("listened channel is no longer protected: forwarded from again")
         elif channel.listening and not copied(channel, copy_available=copy_available):
             logger.info("listened channel became protected: no longer picked up")
-            await jobs.defer_protected_channel_alert(channel.user_id, channel.id)
+            return True
         else:
             logger.info("listened channel became protected")
+    return False
+
+
+async def alert(jobs: Jobs, user_id: uuid.UUID, channel_id: uuid.UUID) -> None:
+    """Tell the operator that a channel they listen to became protected and is no longer
+    picked up. Only after the mark is committed (see `record`)."""
+    await jobs.defer_protected_channel_alert(user_id, channel_id)
 
 
 def alert_text(title: str, *, copy_available: bool) -> str:

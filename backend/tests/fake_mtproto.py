@@ -138,6 +138,8 @@ class FakeMtproto:
     # The next copies fail like this (once each), and the files copies downloaded.
     next_copy_failures: list[Exception] = field(default_factory=list)
     downloaded: list[str] = field(default_factory=list)
+    # How long a copy takes (its files downloaded and uploaded again); a forward takes none.
+    copy_seconds: float = 0.0
     _listening: dict[str, Any] = field(default_factory=dict)
     # Sessions whose live client is to lose its connection.
     _dropped: set[str] = field(default_factory=set)
@@ -508,6 +510,7 @@ class FakeClient:
             if post.photo is not None and post.file_size > max_file_bytes:
                 raise CannotCopy(CopyProblem.TOO_LARGE, f"{post.file_size} bytes")
         self.fake.downloaded += [post.photo for post in posts if post.photo is not None]
+        await asyncio.sleep(self.fake.copy_seconds)
         marker_id = next(self.fake._ids) + 5000
         copied = [next(self.fake._ids) + 5000 for _ in posts]
         buttons = [row for post in posts for row in post.buttons]

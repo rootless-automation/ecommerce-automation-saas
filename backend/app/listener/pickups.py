@@ -133,10 +133,10 @@ async def handle_post(
             )
             if channel is None:
                 return
-            if post.protected is not None:
-                await protected.record(
-                    jobs, channel, post.protected, copy_available=forwarding.copy_protected
-                )
+            channel_id = channel.id
+            became_protected = post.protected is not None and protected.record(
+                channel, post.protected, copy_available=forwarding.copy_protected
+            )
             # Any post heard counts: it shows the listener is hearing the channel.
             await db.execute(
                 update(ListenerConnection)
@@ -150,9 +150,11 @@ async def handle_post(
                 in_line = False
             else:
                 in_line = await _pick_up(
-                    db, user_id, channel.id, ChatKind(channel.kind), post, forwarding
+                    db, user_id, channel_id, ChatKind(channel.kind), post, forwarding
                 )
             await db.commit()
+        if became_protected:
+            await protected.alert(jobs, user_id, channel_id)
         if in_line:
             await line.work(sessionmaker, jobs, client, user_id, forwarding)
         await mark_seen(sessionmaker, user_id, post.chat_id, max(post.message_ids))
@@ -430,9 +432,11 @@ async def _found_protected(
         channel = await db.get(ListenedChannel, pickup.listened_channel_id, with_for_update=True)
         if channel is None:
             return False
-        await protected.record(jobs, channel, True, copy_available=forwarding.copy_protected)
+        tell = protected.record(channel, True, copy_available=forwarding.copy_protected)
         copied = protected.copied(channel, copy_available=forwarding.copy_protected)
         await db.commit()
+    if tell:
+        await protected.alert(jobs, pickup.user_id, pickup.listened_channel_id)
     return copied
 
 

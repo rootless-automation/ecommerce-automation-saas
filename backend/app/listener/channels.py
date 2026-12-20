@@ -162,14 +162,18 @@ async def list_channels(
     by title."""
     account = await _account_chats(db, listener, user_id)
     stored = await _stored(db, user_id)
+    became_protected: list[uuid.UUID] = []
     for chat_id, row in stored.items():
         if chat_id in account.chats:
             _refresh_from(row, account.chats[chat_id])
-            await listener.record_protected(row, account.chats[chat_id].protected)
+            if listener.record_protected(row, account.chats[chat_id].protected):
+                became_protected.append(row.id)
         else:
             # Left: rejoining takes switching it on again.
             row.listening = False
     await db.commit()
+    for channel_id in became_protected:
+        await listener.alert_protected(user_id, channel_id)
     views = [
         _view(chat_id, dialog, stored.get(chat_id)) for chat_id, dialog in account.chats.items()
     ]
@@ -217,6 +221,7 @@ async def update_channel(
     # Switched on (for the first time, or again): listening starts from the chat's latest
     # message, with no backlog from before to catch up.
     start_from: int | None = None
+    became_protected = False
     if listening and (row is None or not row.listening):
         await db.commit()
         async with listener.client(user_id) as client:
@@ -241,7 +246,7 @@ async def update_channel(
         _refresh_from(row, dialog)
         # Before the changes: switching listening on for a protected channel is the
         # operator's own doing, not something to alert them of.
-        await listener.record_protected(row, dialog.protected)
+        became_protected = listener.record_protected(row, dialog.protected)
     if start_from is not None and not row.listening:
         row.last_seen_message_id = start_from
     if listening is not None:
@@ -250,6 +255,9 @@ async def update_channel(
         row.approval_mode = approval_mode.value
     if copy_protected is not None:
         row.copy_protected = copy_protected
+    channel_id = row.id
     await db.commit()
+    if became_protected and row.listening and not row.copy_protected:
+        await listener.alert_protected(user_id, channel_id)
     await listener.refresh_channels(user_id)
     return _view(chat_id, dialog, row)
