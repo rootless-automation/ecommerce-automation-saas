@@ -187,6 +187,12 @@ still waiting after the operator's catch-up window is given up, and the operator
 line saying how many. While posts wait, the log says how many once per
 `LISTENER_CHECK_SECONDS` (60): `listened posts waiting to be forwarded`.
 
+Posts of a protected channel (ADR-0013) wait in the same line. Each is a download and an
+upload, so one takes seconds, and a video near the 50 MB cap up to a minute or so, within
+`LISTENER_COPY_TIMEOUT_SECONDS` (300) an attempt. Files go through a temporary directory
+on the instance's disk and are removed as soon as the copy is sent. To stop all copying,
+set `LISTENER_COPY_PROTECTED` to `false` and restart the service.
+
 A job whose process was killed mid-run is queued again once its worker has sent no
 heartbeat for `JOBS_STALLED_AFTER_SECONDS` (30).
 

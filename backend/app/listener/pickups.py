@@ -1,4 +1,5 @@
-"""Pickups: posts the listener heard in a listened channel and forwarded to the bot.
+"""Pickups: posts the listener heard in a listened channel and sent to the bot: forwarded,
+or, from a protected channel whose operator agreed to it, sent as a copy (ADR-0013).
 
 The listener side (`handle_post`) decides whether a post goes to the bot and records a
 pickup, which puts it in the account's line of forwards (`ForwardLine`). The webhook
@@ -11,10 +12,14 @@ Then the listener's copy goes from its chat with the bot. That needs both sides 
 bot has stored the forward, and the listener has recorded the copy's message IDs (which
 `forward` returns). Either can finish first, so the one finishing second queues the delete;
 the pickup's row lock orders them.
+
+A copy has no forward origin: it replies to a marker message (app.listener.marker) with
+the pickup's token, which is how the webhook finds its pickup (`match_copy`).
 """
 
 import asyncio
 import logging
+import secrets
 import time
 import uuid
 from collections.abc import Sequence
@@ -31,11 +36,13 @@ from app import connections, identity, publishing_settings
 from app.identity import resolve_operator, telegram_user_id_of
 from app.jobs import Jobs, tasks
 from app.links.merchants import MerchantAdapter
-from app.listener import connection
+from app.listener import connection, marker, protected
 from app.listener.mtproto import (
+    CannotCopy,
     ChannelPost,
     ChatKind,
     Client,
+    CopyProblem,
     LoginRefused,
     Refusal,
     TelegramUnreachable,
@@ -50,13 +57,15 @@ from app.models import (
 )
 from app.telegram import tasks as telegram_tasks
 from app.telegram.client import TelegramClient
+from app.telegram.updates import SourceChannel
 
 if TYPE_CHECKING:
     from app.listener.runtime import Listener
 
 logger = logging.getLogger(__name__)
 
-# Telegram asks to wait (FloodWait) at most this many times for one forward.
+# Telegram asks to wait (FloodWait) at most this many times for one forward, and a copy
+# gets no answer in time at most this many times.
 _FORWARD_ATTEMPTS = 3
 
 
@@ -69,6 +78,10 @@ class ForwardingSettings:
     bot_id: int
     adapters: Sequence[MerchantAdapter]
     flood_wait_max_seconds: float
+    # Whether protected channels' posts may be copied at all (the system owner's
+    # setting), and the largest file that is.
+    copy_protected: bool = True
+    copy_max_file_bytes: int = protected.COPY_MAX_FILE_BYTES
 
 
 def _merchants_of(post: ChannelPost, adapters: Sequence[MerchantAdapter]) -> set[str]:
@@ -104,33 +117,44 @@ async def handle_post(
 ) -> None:
     """A post heard in one of the operator's chats: put it in the account's line of
     forwards to the bot if it is in a listened channel, not the bot's own, and has a link
-    of an enabled merchant, and work the line. Then the channel's last seen message is
+    of an enabled merchant, and work the line. A protected channel's post is put in line
+    only while its posts are copied (ADR-0013). Then the channel's last seen message is
     this one (catch-up starts after it), unless Telegram ended the session first
     (LoginRefused): catch-up after reconnecting finds it. A post still in line then is
     not lost: its pickup keeps it there."""
     with log_context(operator_id=user_id, chat_id=post.chat_id, message_id=post.message_ids[0]):
         async with sessionmaker() as db:
-            channel = (
-                await db.execute(
-                    select(ListenedChannel.id, ListenedChannel.kind).where(
-                        ListenedChannel.user_id == user_id,
-                        ListenedChannel.chat_id == post.chat_id,
-                        ListenedChannel.listening,
-                    )
+            channel = await db.scalar(
+                select(ListenedChannel).where(
+                    ListenedChannel.user_id == user_id,
+                    ListenedChannel.chat_id == post.chat_id,
+                    ListenedChannel.listening,
                 )
-            ).one_or_none()
+            )
             if channel is None:
                 return
+            channel_id = channel.id
+            became_protected = post.protected is not None and protected.record(
+                channel, post.protected, copy_available=forwarding.copy_protected
+            )
             # Any post heard counts: it shows the listener is hearing the channel.
             await db.execute(
                 update(ListenerConnection)
                 .where(ListenerConnection.user_id == user_id)
                 .values(last_post_at=datetime.now(UTC))
             )
-            in_line = await _pick_up(
-                db, user_id, channel.id, ChatKind(channel.kind), post, forwarding
-            )
+            if channel.protected and not protected.copied(
+                channel, copy_available=forwarding.copy_protected
+            ):
+                logger.debug("post of a protected channel that is not copied, skipped")
+                in_line = False
+            else:
+                in_line = await _pick_up(
+                    db, user_id, channel_id, ChatKind(channel.kind), post, forwarding
+                )
             await db.commit()
+        if became_protected:
+            await protected.alert(jobs, user_id, channel_id)
         if in_line:
             await line.work(sessionmaker, jobs, client, user_id, forwarding)
         await mark_seen(sessionmaker, user_id, post.chat_id, max(post.message_ids))
@@ -237,7 +261,7 @@ class ForwardLine:
                     if since_last < self._gap_seconds:
                         await asyncio.sleep(self._gap_seconds - since_last)
                     with log_context(chat_id=pickup.chat_id, message_id=pickup.message_id):
-                        await self._forward(sessionmaker, jobs, client, pickup, forwarding)
+                        await self._send(sessionmaker, jobs, client, pickup, forwarding)
             finally:
                 if given_up:
                     await jobs.defer_forwards_given_up_note(
@@ -261,7 +285,7 @@ class ForwardLine:
             return 0, 0.0
         return count, (datetime.now(UTC) - oldest).total_seconds()
 
-    async def _forward(
+    async def _send(
         self,
         sessionmaker: async_sessionmaker[AsyncSession],
         jobs: Jobs,
@@ -269,38 +293,90 @@ class ForwardLine:
         pickup: ListenerPickup,
         forwarding: ForwardingSettings,
     ) -> None:
-        """Forward one post of the line. It stays in line when Telegram asks the account
-        to wait long, and leaves it when it can't be forwarded at all."""
+        """Send one post of the line to the bot: forwarded, or as a copy when its channel
+        is protected. It stays in line when Telegram asks the account to wait long, and
+        leaves it when it can't be sent at all: a forward that can't be made is dropped,
+        a copy that can't be made is skipped with a note in the master channel."""
         user_id = pickup.user_id
         wait_seconds = 0.0
-        for _ in range(_FORWARD_ATTEMPTS):
+        flood_waits = no_answers = 0
+        while True:
             async with sessionmaker() as db:
+                channel = await db.get(ListenedChannel, pickup.listened_channel_id)
+                if channel is None:
+                    # The operator removed the channel; its pickups went with it.
+                    return
+                copying = channel.protected
+                if copying and not protected.copied(
+                    channel, copy_available=forwarding.copy_protected
+                ):
+                    logger.info("listened post not sent: its channel is protected, not copied")
+                    await db.execute(delete(ListenerPickup).where(ListenerPickup.id == pickup.id))
+                    await db.commit()
+                    return
                 # Recorded per attempt, so the forward is matched however long it waited.
+                values: dict[str, Any] = {"attempted_at": datetime.now(UTC)}
+                token = pickup.copy_token or secrets.token_urlsafe(16)
+                if copying:
+                    values["copy_token"] = pickup.copy_token = token
                 await db.execute(
-                    update(ListenerPickup)
-                    .where(ListenerPickup.id == pickup.id)
-                    .values(attempted_at=datetime.now(UTC))
+                    update(ListenerPickup).where(ListenerPickup.id == pickup.id).values(**values)
                 )
                 await db.commit()
             try:
-                forwarded = await client.forward(
-                    pickup.chat_id, pickup.message_ids, forwarding.forward_to
-                )
+                if copying:
+                    sent = await client.copy(
+                        pickup.chat_id,
+                        pickup.message_ids,
+                        forwarding.forward_to,
+                        token=token,
+                        max_file_bytes=forwarding.copy_max_file_bytes,
+                    )
+                else:
+                    sent = await client.forward(
+                        pickup.chat_id, pickup.message_ids, forwarding.forward_to
+                    )
+            except CannotCopy as cannot:
+                self._last_forward[user_id] = time.monotonic()
+                no_answers += cannot.problem is CopyProblem.NO_ANSWER
+                if cannot.problem is CopyProblem.NO_ANSWER and no_answers < _FORWARD_ATTEMPTS:
+                    logger.warning("copy of a listened post got no answer; trying again")
+                    continue
+                await _skip_copy(sessionmaker, jobs, pickup.id, cannot, attempts=no_answers)
+                return
             except LoginRefused as refused:
                 if refused.refusal is Refusal.SESSION_ENDED:
-                    # Still in line: forwarded after the operator reconnects.
+                    # Still in line: sent after the operator reconnects.
                     raise
-                if refused.refusal is not Refusal.FLOOD_WAIT:
-                    logger.warning("listened post not forwarded: %s", refused.reason)
+                if refused.refusal is Refusal.FORWARDS_RESTRICTED and not copying:
+                    # The channel is protected and the mark didn't say so yet.
+                    if await _found_protected(sessionmaker, jobs, pickup, forwarding):
+                        continue
                     await _drop(sessionmaker, pickup.id)
                     return
+                if refused.refusal is not Refusal.FLOOD_WAIT:
+                    if copying:
+                        await _skip_copy(
+                            sessionmaker,
+                            jobs,
+                            pickup.id,
+                            CannotCopy(CopyProblem.REFUSED, refused.reason),
+                            attempts=no_answers,
+                        )
+                    else:
+                        logger.warning("listened post not forwarded: %s", refused.reason)
+                        await _drop(sessionmaker, pickup.id)
+                    return
                 wait_seconds = refused.wait_seconds
+                flood_waits += 1
                 if wait_seconds > forwarding.flood_wait_max_seconds:
                     break
-                # The lock is held: no other forward of the account goes meanwhile.
+                # The lock is held: nothing else of the account goes meanwhile.
                 await asyncio.sleep(wait_seconds)
+                if flood_waits >= _FORWARD_ATTEMPTS:
+                    break
             except TelegramUnreachable:
-                # Still in line: forwarded once Telegram answers again.
+                # Still in line: sent once Telegram answers again.
                 raise
             except Exception:
                 # A bug, most likely: out of the line, or it would be tried for ever and
@@ -309,8 +385,8 @@ class ForwardLine:
                 raise
             else:
                 self._last_forward[user_id] = time.monotonic()
-                if not forwarded:
-                    # Telegram took the request and forwarded nothing (the post is gone).
+                if not sent:
+                    # Telegram took the request and sent nothing (the post is gone).
                     logger.warning("listened post not forwarded: nothing came of it")
                     await _drop(sessionmaker, pickup.id)
                     return
@@ -318,13 +394,16 @@ class ForwardLine:
                     matched = await db.scalar(
                         update(ListenerPickup)
                         .where(ListenerPickup.id == pickup.id)
-                        .values(forwarded_message_ids=forwarded)
+                        .values(forwarded_message_ids=sent)
                         .returning(ListenerPickup.matched)
                     )
                     await db.commit()
-                logger.info("listened post forwarded to the bot")
+                if copying:
+                    logger.info("listened post sent to the bot as a copy")
+                else:
+                    logger.info("listened post forwarded to the bot")
                 if matched:
-                    # The bot had it already (the webhook can beat `forward` returning).
+                    # The bot had it already (the webhook can beat the call returning).
                     await jobs.defer_delete_listener_forward(pickup.id)
                 return
         # At least a moment, so a wait of no seconds isn't asked for again at once.
@@ -339,6 +418,49 @@ async def _drop(sessionmaker: async_sessionmaker[AsyncSession], pickup_id: uuid.
     async with sessionmaker() as db:
         await db.execute(delete(ListenerPickup).where(ListenerPickup.id == pickup_id))
         await db.commit()
+
+
+async def _found_protected(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    jobs: Jobs,
+    pickup: ListenerPickup,
+    forwarding: ForwardingSettings,
+) -> bool:
+    """Telegram refused a forward because the channel is protected: mark it so (its
+    operator is told if it is then no longer picked up). Whether its posts are copied."""
+    async with sessionmaker() as db:
+        channel = await db.get(ListenedChannel, pickup.listened_channel_id, with_for_update=True)
+        if channel is None:
+            return False
+        tell = protected.record(channel, True, copy_available=forwarding.copy_protected)
+        copied = protected.copied(channel, copy_available=forwarding.copy_protected)
+        await db.commit()
+    if tell:
+        await protected.alert(jobs, pickup.user_id, pickup.listened_channel_id)
+    return copied
+
+
+async def _skip_copy(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    jobs: Jobs,
+    pickup_id: uuid.UUID,
+    cannot: CannotCopy,
+    *,
+    attempts: int,
+) -> None:
+    """A post that can't be copied leaves the line for good, counted as all seen (it is
+    not picked up again), with a note in the operator's master channel saying why."""
+    async with sessionmaker() as db:
+        await db.execute(
+            update(ListenerPickup)
+            .where(ListenerPickup.id == pickup_id)
+            .values(matched=func.jsonb_array_length(ListenerPickup.message_ids))
+        )
+        await db.commit()
+    logger.warning("listened post not copied: %s (%s)", cannot.problem.value, cannot.detail)
+    await jobs.defer_copy_skipped_note(
+        pickup_id, problem=cannot.problem.value, detail=cannot.detail, attempts=attempts
+    )
 
 
 async def _pick_up(
@@ -460,6 +582,10 @@ class MatchedForward:
     # Whether to delete the listener's copy now: the first of the forward's messages to
     # reach the bot, after the listener recorded the copy's IDs.
     delete_copy: bool
+    # For a post sent as a copy (ADR-0013), what the copy can't carry: the post's URL
+    # buttons, and the source channel a forward would name.
+    buttons: marker.Buttons | None = None
+    source_channel: SourceChannel | None = None
 
 
 async def match_forward(
@@ -514,6 +640,50 @@ async def match_forward(
     pickup.matched += 1
     return MatchedForward(
         pickup.id, pickup.listened_channel_id, first and bool(pickup.forwarded_message_ids)
+    )
+
+
+async def match_copy(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    sender_id: int,
+    message: dict[str, Any],
+    *,
+    within: timedelta,
+) -> MatchedForward | None:
+    """The listener's pickup that a message which is not a forward is the copy of
+    (ADR-0013): the operator's listener account sent it as a reply to a marker with a
+    recent pickup's token. None for anything else an account writes to the bot. Not
+    committed: it commits with the draft. A redelivered message matches again; the draft
+    is what tells it from the first."""
+    mark = marker.of_reply(message)
+    if mark is None or await connection.active_account(db, user_id) != sender_id:
+        return None
+    pickup = await db.scalar(
+        select(ListenerPickup)
+        .where(
+            ListenerPickup.user_id == user_id,
+            ListenerPickup.copy_token == mark.token,
+            ListenerPickup.attempted_at > datetime.now(UTC) - within,
+        )
+        .with_for_update()
+    )
+    if pickup is None:
+        logger.warning("reply to a marker matched no pickup: ignored")
+        return None
+    username = await db.scalar(
+        select(ListenedChannel.username).where(ListenedChannel.id == pickup.listened_channel_id)
+    )
+    first = pickup.matched == 0
+    pickup.matched += 1
+    return MatchedForward(
+        pickup.id,
+        pickup.listened_channel_id,
+        first and bool(pickup.forwarded_message_ids),
+        buttons=mark.buttons,
+        source_channel=SourceChannel(
+            chat_id=pickup.chat_id, username=username, message_id=pickup.message_id
+        ),
     )
 
 

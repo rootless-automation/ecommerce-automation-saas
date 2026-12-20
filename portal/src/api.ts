@@ -106,10 +106,19 @@ export type ListenedChannel = {
   role: "owner" | "guest" | null;
   listening: boolean;
   approval_mode: ApprovalMode;
+  /** A Protected channel: its owner has "Restrict saving content" on, so its posts can't
+   * be forwarded. They are picked up only while `copy_protected` is on. */
+  protected: boolean;
+  /** The operator's "Copy protected posts" choice for this channel. */
+  copy_protected: boolean;
 };
 
 /** What the operator changes on a listened channel. */
-export type ListenedChannelChanges = { listening?: boolean; approval_mode?: ApprovalMode };
+export type ListenedChannelChanges = {
+  listening?: boolean;
+  approval_mode?: ApprovalMode;
+  copy_protected?: boolean;
+};
 
 export type TelegramLoginData = Record<string, string | number>;
 
@@ -239,7 +248,10 @@ export const api = {
       headers: { "X-CSRF-Token": csrfToken },
     }),
 
-  listenedChannels: () => request<{ channels: ListenedChannel[] }>("/api/listener/channels"),
+  /** `copy_available`: whether "Copy protected posts" can be switched on at all (the
+   * system owner's setting). */
+  listenedChannels: () =>
+    request<{ channels: ListenedChannel[]; copy_available: boolean }>("/api/listener/channels"),
 
   updateListenedChannel: (csrfToken: string, chatId: number, changes: ListenedChannelChanges) =>
     request<ListenedChannel>(`/api/listener/channels/${chatId}`, {

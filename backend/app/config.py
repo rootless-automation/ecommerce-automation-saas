@@ -191,6 +191,13 @@ class Settings(DatabaseSettings):
     # latest forward attempt started at most this long ago; pickups are kept this long.
     listener_pickup_match_seconds: float = 10 * 60
     listener_pickup_keep_seconds: float = 24 * 60 * 60
+    # Whether posts of protected channels ("Restrict saving content") may be sent to the
+    # bot as copies, for the channels whose operator switched that on (ADR-0013). Off:
+    # the switch is not offered and nothing is copied; each channel's choice is kept.
+    listener_copy_protected: bool = True
+    # A copy (reading the post, downloading its files, sending them again) gets this long
+    # for each attempt.
+    listener_copy_timeout_seconds: float = 5 * 60
     # The auto-publish limit counts drafts over this rolling window (an hour).
     auto_publish_limit_window_seconds: float = 60 * 60
     # Posts are remembered, for spotting Duplicates (ADR-0008), for the longest duplicate

@@ -77,7 +77,13 @@ async def _run[T](step: Awaitable[T]) -> T:
         raise HTTPException(status_code=409, detail=error.reason) from error
     except channels.ChannelNotFound as error:
         raise HTTPException(status_code=404, detail=error.reason) from error
-    except (channels.NotJoined, channels.IsDestination, channels.IsMasterChannel) as error:
+    except (
+        channels.NotJoined,
+        channels.IsDestination,
+        channels.IsMasterChannel,
+        channels.NotProtected,
+        channels.CopyUnavailable,
+    ) as error:
         raise HTTPException(status_code=409, detail=error.reason) from error
     except connection.PhoneRefused as refused:
         raise HTTPException(status_code=422, detail=refused.reason) from refused
@@ -151,7 +157,12 @@ async def list_listened_channels(
     request: Request, db: Db, session: CurrentSession
 ) -> dict[str, Any]:
     found = await _run(channels.list_channels(db, _listener(request), session.user_id))
-    return {"channels": [_channel_json(view) for view in found]}
+    return {
+        "channels": [_channel_json(view) for view in found],
+        # Whether "Copy protected posts" can be switched on at all (the system owner's
+        # setting).
+        "copy_available": _listener(request).copy_available,
+    }
 
 
 class ChannelChanges(BaseModel):
@@ -159,6 +170,7 @@ class ChannelChanges(BaseModel):
 
     listening: bool | None = None
     approval_mode: ApprovalMode | None = None
+    copy_protected: bool | None = None
 
 
 @router.put("/channels/{chat_id}", dependencies=[Depends(require_json)])
@@ -173,6 +185,7 @@ async def update_listened_channel(
             chat_id,
             listening=body.listening,
             approval_mode=body.approval_mode,
+            copy_protected=body.copy_protected,
         )
     )
     return _channel_json(view)
@@ -188,6 +201,8 @@ def _channel_json(view: ListenedChannelView) -> dict[str, Any]:
         "role": view.role.value if view.role is not None else None,
         "listening": view.listening,
         "approval_mode": view.approval_mode.value,
+        "protected": view.protected,
+        "copy_protected": view.copy_protected,
     }
 
 

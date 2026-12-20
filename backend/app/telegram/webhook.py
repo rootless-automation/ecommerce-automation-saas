@@ -1,3 +1,4 @@
+import dataclasses
 import hmac
 import logging
 from datetime import timedelta
@@ -67,24 +68,33 @@ async def telegram_webhook(
             return {"ok": True}
 
         with log_context(operator_id=user_id):
-            if not is_forward(incoming.message):
-                logger.info("ignored operator message that is not a forward")
-                return {"ok": True}
-            content = forwarded_content(incoming.message)
-            if content is None:
-                logger.info("ignored forward of an unsupported kind")
-                return {"ok": True}
-
             settings = request.app.state.settings
             jobs = request.app.state.jobs
             dedup_window = timedelta(seconds=settings.telegram_update_dedup_window_seconds)
-            listened = await pickups.match_forward(
+            match = pickups.match_forward if is_forward(incoming.message) else pickups.match_copy
+            listened = await match(
                 session,
                 user_id,
                 incoming.sender_id,
                 incoming.message,
                 within=timedelta(seconds=settings.listener_pickup_match_seconds),
             )
+            if listened is None and not is_forward(incoming.message):
+                # Only the listener's copy of a protected channel's post gets in without
+                # being a forward (ADR-0013).
+                logger.info("ignored operator message that is not a forward")
+                return {"ok": True}
+            content = forwarded_content(incoming.message)
+            if content is None:
+                logger.info("ignored forward of an unsupported kind")
+                return {"ok": True}
+            if listened is not None and listened.source_channel is not None:
+                # A copy carries neither: they come from its marker and its pickup.
+                content = dataclasses.replace(
+                    content,
+                    buttons=listened.buttons or [],
+                    source_channel=listened.source_channel,
+                )
             listened_channel_id = listened.listened_channel_id if listened else None
             approval_mode = await publishing_settings.approval_mode_for(
                 session, user_id, listened_channel_id

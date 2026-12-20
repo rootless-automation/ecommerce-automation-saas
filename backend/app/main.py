@@ -116,6 +116,7 @@ def create_app(settings: Settings | None = None, *, mtproto: Mtproto | None = No
         settings.telegram_api_id,
         settings.telegram_api_hash,
         timeout_seconds=settings.listener_timeout_seconds,
+        copy_timeout_seconds=settings.listener_copy_timeout_seconds,
     )
     app.include_router(health_router)
     app.include_router(telegram_router)

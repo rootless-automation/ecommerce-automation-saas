@@ -1,19 +1,31 @@
 """Mtproto (app.listener.mtproto) through Telethon. The only module that imports it."""
 
 import asyncio
+import contextlib
+import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 from telethon import TelegramClient, errors, events, functions, utils
 from telethon.sessions import StringSession
-from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl, PeerChannel
+from telethon.tl.types import (
+    InputMediaUploadedDocument,
+    InputMediaUploadedPhoto,
+    MessageEntityTextUrl,
+    MessageEntityUrl,
+    MessageMediaWebPage,
+    PeerChannel,
+)
 
+from app.listener import marker
 from app.listener.mtproto import (
     Account,
+    CannotCopy,
     ChannelPost,
     ChatKind,
     CodeSent,
+    CopyProblem,
     Dialog,
     ForwardOrigin,
     LoginRefused,
@@ -54,10 +66,18 @@ async def _answered(within_seconds: float) -> AsyncIterator[None]:
 
 
 class TelethonMtproto:
-    def __init__(self, api_id: int | None, api_hash: str, *, timeout_seconds: float) -> None:
+    def __init__(
+        self,
+        api_id: int | None,
+        api_hash: str,
+        *,
+        timeout_seconds: float,
+        copy_timeout_seconds: float = 300.0,
+    ) -> None:
         self._api_id = api_id
         self._api_hash = api_hash
         self._timeout = timeout_seconds
+        self._copy_timeout = copy_timeout_seconds
 
     def _new(self, session: str, *, receive_updates: bool) -> Any:
         if not self._api_id or not self._api_hash:
@@ -95,7 +115,7 @@ class TelethonMtproto:
                         raise LoginRefused(Refusal.SESSION_ENDED)
                     # Fills Telethon's cache of chats, so numeric chat IDs resolve.
                     await client.get_dialogs()
-            yield _TelethonClient(client, self._timeout)
+            yield _TelethonClient(client, self._timeout, self._copy_timeout)
         finally:
             await client.disconnect()
 
@@ -125,9 +145,10 @@ class TelethonMtproto:
 
 
 class _TelethonClient:
-    def __init__(self, client: Any, timeout_seconds: float) -> None:
+    def __init__(self, client: Any, timeout_seconds: float, copy_timeout_seconds: float) -> None:
         self._client = client
         self._timeout = timeout_seconds
+        self._copy_timeout = copy_timeout_seconds
 
     async def list_dialogs(self) -> list[Dialog]:
         async with _answered(self._timeout * 2):
@@ -202,9 +223,149 @@ class _TelethonClient:
             )
         return [m.id for m in (sent if isinstance(sent, list) else [sent]) if m is not None]
 
+    async def copy(
+        self,
+        from_chat_id: int,
+        message_ids: Sequence[int],
+        to: str | int,
+        *,
+        token: str,
+        max_file_bytes: int,
+    ) -> list[int]:
+        sent: list[int] = []
+        try:
+            with _translated(), tempfile.TemporaryDirectory(prefix="copy-") as folder:
+                async with asyncio.timeout(self._copy_timeout):
+                    found = await self._client.get_messages(from_chat_id, ids=list(message_ids))
+                    messages = [m for m in found if m is not None]
+                    if not messages:
+                        return []
+                    for message in messages:
+                        size = _file_size(message)
+                        if size is not None and size > max_file_bytes:
+                            raise CannotCopy(CopyProblem.TOO_LARGE, f"{size} bytes")
+                    mark = await self._client.send_message(
+                        to,
+                        marker.compose(token, _url_buttons(messages)),
+                        # As written: Telethon would read the JSON as Markdown.
+                        parse_mode=None,
+                        link_preview=False,
+                    )
+                    sent.append(mark.id)
+                    sent += await self._send_copy(messages, to, mark.id, folder)
+                    return sent
+        except BaseException as error:
+            # Nothing of a copy that failed stays in the chat: a marker alone, or the
+            # copy too when only its answer was lost, would never be deleted.
+            if sent:
+                with contextlib.suppress(Exception):
+                    async with asyncio.timeout(self._timeout):
+                        await self._client.delete_messages(to, sent, revoke=False)
+            cause = error.__cause__
+            if isinstance(error, TelegramUnreachable) and isinstance(cause, TimeoutError):
+                raise CannotCopy(CopyProblem.NO_ANSWER, "no answer in time") from error
+            if isinstance(cause, errors.MediaCaptionTooLongError | errors.MessageTooLongError):
+                raise CannotCopy(CopyProblem.TOO_LONG, str(error)) from error
+            raise
+
+    async def _send_copy(
+        self, messages: list[Any], to: str | int, reply_to: int, folder: str
+    ) -> list[int]:
+        """Send the messages' text and media again, as replies to the marker: an album as
+        one album. Files are downloaded into `folder` and uploaded from there. The text
+        goes with the post's own entities and is never parsed (Telethon would read it as
+        Markdown)."""
+        with_file = [m for m in messages if _has_file(m)]
+        if not with_file:
+            first = messages[0]
+            if not first.message:
+                raise CannotCopy(CopyProblem.REFUSED, "nothing in the post can be copied")
+            copied = await self._client.send_message(
+                to,
+                first.message,
+                formatting_entities=first.entities or [],
+                parse_mode=None,
+                reply_to=reply_to,
+                link_preview=isinstance(first.media, MessageMediaWebPage),
+            )
+            return [copied.id]
+        media = [await self._uploaded(message, folder) for message in with_file]
+        if len(media) == 1:
+            copied = await self._client.send_file(
+                to,
+                media[0],
+                caption=with_file[0].message or "",
+                formatting_entities=with_file[0].entities or [],
+                parse_mode=None,
+                reply_to=reply_to,
+            )
+            return [copied.id]
+        copies = await self._client.send_file(
+            to,
+            media,
+            caption=[m.message or "" for m in with_file],
+            formatting_entities=[m.entities or [] for m in with_file],
+            parse_mode=None,
+            reply_to=reply_to,
+        )
+        return [m.id for m in copies if m is not None]
+
+    async def _uploaded(self, message: Any, folder: str) -> Any:
+        """A message's file, downloaded and uploaded again, as what Telegram takes to send
+        it: a photo as a photo, anything else as the document it was (a video stays a
+        video, with its size and length; a file keeps its name), with its thumbnail."""
+        path = await self._client.download_media(message, file=folder + "/")
+        if path is None:
+            raise CannotCopy(CopyProblem.REFUSED, "a file of the post can't be downloaded")
+        uploaded = await self._client.upload_file(path)
+        if message.photo is not None:
+            return InputMediaUploadedPhoto(file=uploaded)
+        document = message.document
+        thumb = None
+        if document.thumbs:
+            thumb_path = await self._client.download_media(message, file=folder + "/", thumb=-1)
+            if thumb_path is not None:
+                thumb = await self._client.upload_file(thumb_path)
+        return InputMediaUploadedDocument(
+            file=uploaded,
+            mime_type=document.mime_type,
+            attributes=list(document.attributes),
+            thumb=thumb,
+        )
+
     async def delete_own(self, chat: str | int, message_ids: Sequence[int]) -> None:
         async with _answered(self._timeout):
             await self._client.delete_messages(chat, list(message_ids), revoke=False)
+
+
+def _has_file(message: Any) -> bool:
+    """A photo or a document (video, animation, audio, file): what is downloaded. A link
+    preview is not one."""
+    if isinstance(message.media, MessageMediaWebPage):
+        return False
+    return message.photo is not None or message.document is not None
+
+
+def _file_size(message: Any) -> int | None:
+    if not _has_file(message) or message.file is None:
+        return None
+    size = message.file.size
+    return int(size) if size is not None else None
+
+
+def _url_buttons(messages: list[Any]) -> marker.Buttons:
+    """The post's URL buttons, row by row (other kinds do nothing once republished)."""
+    rows: marker.Buttons = []
+    for message in messages:
+        for row in message.buttons or []:
+            kept = [
+                {"text": button.text, "url": button.url}
+                for button in row
+                if getattr(button, "url", None)
+            ]
+            if kept:
+                rows.append(kept)
+    return rows
 
 
 def _post(messages: list[Any]) -> ChannelPost:
@@ -228,7 +389,17 @@ def _post(messages: list[Any]) -> ChannelPost:
         sender_id=first.sender_id,
         via_bot_id=first.via_bot_id,
         forwarded_from=_forwarded_from(messages),
+        protected=_chat_protected(first),
     )
+
+
+def _chat_protected(message: Any) -> bool | None:
+    """Whether the message's chat has "Restrict saving content" on, when Telegram sent the
+    chat along with the message (it does with live posts; history may not)."""
+    chat = getattr(message, "chat", None)
+    if chat is None or not hasattr(chat, "noforwards"):
+        return None
+    return bool(chat.noforwards)
 
 
 def _forwarded_from(messages: list[Any]) -> ForwardOrigin | None:
@@ -268,6 +439,7 @@ def _dialog(dialog: Any) -> Dialog:
         getattr(dialog.entity, "username", None),
         kind,
         is_owner=bool(getattr(dialog.entity, "creator", False)),
+        protected=bool(getattr(dialog.entity, "noforwards", False)),
     )
 
 
@@ -294,6 +466,8 @@ def _refusal(error: Exception) -> LoginRefused:
             return LoginRefused(Refusal.CODE_EXPIRED)
         case errors.PasswordHashInvalidError():
             return LoginRefused(Refusal.WRONG_PASSWORD)
+        case errors.ChatForwardsRestrictedError():
+            return LoginRefused(Refusal.FORWARDS_RESTRICTED)
         case errors.PhoneNumberFloodError():
             return LoginRefused(Refusal.FLOOD_WAIT, wait_seconds=24 * 60 * 60)
         case _:
