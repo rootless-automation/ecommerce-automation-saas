@@ -45,6 +45,14 @@ class IsMasterChannel(Exception):
     reason = "This is your master channel: listening to it would pick up the bot's own posts."
 
 
+class NotProtected(Exception):
+    reason = "This channel is not protected: its posts are forwarded, and there is nothing to copy."
+
+
+class CopyUnavailable(Exception):
+    reason = "Copying posts of protected channels is not available on this system."
+
+
 class ChatRole(StrEnum):
     OWNER = "owner"
     GUEST = "guest"
@@ -63,6 +71,10 @@ class ListenedChannelView:
     role: ChatRole | None
     listening: bool
     approval_mode: ApprovalMode
+    # A Protected channel (ADR-0013): its posts can't be forwarded, and are picked up only
+    # while `copy_protected`, the operator's choice for it, is on.
+    protected: bool = False
+    copy_protected: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,6 +149,8 @@ def _view(chat_id: int, dialog: Dialog | None, row: ListenedChannel | None) -> L
         role=_role(dialog),
         listening=row.listening if row is not None else False,
         approval_mode=ApprovalMode(row.approval_mode) if row is not None else ApprovalMode.MANUAL,
+        protected=dialog.protected if dialog is not None else row is not None and row.protected,
+        copy_protected=row.copy_protected if row is not None else False,
     )
 
 
@@ -148,13 +162,18 @@ async def list_channels(
     by title."""
     account = await _account_chats(db, listener, user_id)
     stored = await _stored(db, user_id)
+    became_protected: list[uuid.UUID] = []
     for chat_id, row in stored.items():
         if chat_id in account.chats:
             _refresh_from(row, account.chats[chat_id])
+            if listener.record_protected(row, account.chats[chat_id].protected):
+                became_protected.append(row.id)
         else:
             # Left: rejoining takes switching it on again.
             row.listening = False
     await db.commit()
+    for channel_id in became_protected:
+        await listener.alert_protected(user_id, channel_id)
     views = [
         _view(chat_id, dialog, stored.get(chat_id)) for chat_id, dialog in account.chats.items()
     ]
@@ -176,10 +195,13 @@ async def update_channel(
     *,
     listening: bool | None = None,
     approval_mode: ApprovalMode | None = None,
+    copy_protected: bool | None = None,
 ) -> ListenedChannelView:
-    """Switch listening on or off, or set the approval mode. Raises IsDestination,
-    IsMasterChannel, ChannelNotFound, NotJoined (switching on a chat the account has left), and what
-    reading the account's chats raises."""
+    """Switch listening on or off, set the approval mode, or switch *Copy protected posts*
+    on or off. Raises IsDestination, IsMasterChannel, ChannelNotFound, NotJoined
+    (switching on a chat the account has left), NotProtected and CopyUnavailable
+    (switching copying on where there is nothing to copy, or while the system owner has
+    it off), and what reading the account's chats raises."""
     account = await _account_chats(db, listener, user_id)
     if chat_id in account.destinations:
         raise IsDestination
@@ -191,9 +213,15 @@ async def update_channel(
         raise ChannelNotFound
     if dialog is None and listening:
         raise NotJoined
+    if copy_protected:
+        if not listener.copy_available:
+            raise CopyUnavailable
+        if not (dialog.protected if dialog is not None else row is not None and row.protected):
+            raise NotProtected
     # Switched on (for the first time, or again): listening starts from the chat's latest
     # message, with no backlog from before to catch up.
     start_from: int | None = None
+    became_protected = False
     if listening and (row is None or not row.listening):
         await db.commit()
         async with listener.client(user_id) as client:
@@ -216,12 +244,20 @@ async def update_channel(
         assert row is not None
     if dialog is not None:
         _refresh_from(row, dialog)
+        # Before the changes: switching listening on for a protected channel is the
+        # operator's own doing, not something to alert them of.
+        became_protected = listener.record_protected(row, dialog.protected)
     if start_from is not None and not row.listening:
         row.last_seen_message_id = start_from
     if listening is not None:
         row.listening = listening
     if approval_mode is not None:
         row.approval_mode = approval_mode.value
+    if copy_protected is not None:
+        row.copy_protected = copy_protected
+    channel_id = row.id
     await db.commit()
+    if became_protected and row.listening and not row.copy_protected:
+        await listener.alert_protected(user_id, channel_id)
     await listener.refresh_channels(user_id)
     return _view(chat_id, dialog, row)

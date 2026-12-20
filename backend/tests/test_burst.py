@@ -512,3 +512,159 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
         f"{len(products)} products published ({sum(kinds[k] for k in SOCIAL_LINES)} "
         f"posts with a Social link line), {duplicates} Duplicates held"
     )
+
+
+# The burst with protected channels (`.scratch/protected-channels/`, ADR-0013): of the fifty
+# sources, twenty are protected with Copy protected posts on, so their posts go to the bot
+# as copies, each taking a while in the account's one line; five more become protected
+# after their first post, and are not picked up from then on. One protected album has a
+# file over the cap.
+
+COPIED_SOURCES = 20
+# Sources that switch protection on between the first round and the second.
+TURNING_PROTECTED = range(45, 50)
+# The post whose second photo is over the cap: an album of a copied source.
+OVERSIZED = 10
+# A copy downloads and uploads: 3 s of a real burst, at this scale of time.
+COPY_SECONDS = 0.2
+
+
+def protected_burst_post(n: int) -> tuple[FakePost, ...]:
+    post = burst_post(n)
+    if n == OVERSIZED:
+        return (post[0], FakePost(post[1].message_id, photo="video-10", file_size=60 * 1024**2))
+    return post
+
+
+async def test_a_burst_with_protected_channels_copies_theirs_and_keeps_the_others_moving(
+    app: FastAPI,
+    log_in: LogIn,
+    send_update: Webhook,
+    fake_mtproto: FakeMtproto,
+    fake_telegram: FakeTelegram,
+    fake_daraz: FakeDaraz,
+) -> None:
+    fake_mtproto.protected.update(source(n) for n in range(COPIED_SOURCES))
+    fake_mtproto.copy_seconds = COPY_SECONDS
+    portal = await listening_to_every_source(log_in, fake_mtproto, fake_telegram, fake_daraz)
+    for n in range(COPIED_SOURCES):
+        switched = await portal.set_listened_channel(source(n), copy_protected=True)
+        assert switched.status_code == 200, switched.text
+    master = master_channel_of(OPERATOR_TELEGRAM_ID)
+    fake_telegram.enforce_channel_limit(max_messages=20, per_seconds=0.8 * MINUTE)
+    app.state.jobs.start_worker()
+    heard = False
+
+    async def hear_the_burst() -> None:
+        nonlocal heard
+        for round_ in range(POSTS_PER_SOURCE):
+            if round_ == 1:
+                for n in TURNING_PROTECTED:
+                    fake_mtproto.protect(source(n))
+            await asyncio.gather(
+                *(
+                    fake_mtproto.post(source(n % SOURCES), *protected_burst_post(n))
+                    for n in range(round_ * SOURCES, (round_ + 1) * SOURCES)
+                )
+            )
+        heard = True
+
+    async def telegram_delivers_what_the_listener_sends() -> None:
+        while not heard or fake_mtproto.undelivered():
+            for sent in fake_mtproto.undelivered():
+                for update in fake_mtproto.bot_updates(sent):
+                    assert (await send_update(update)).status_code == 200
+            await asyncio.sleep(0.01)
+
+    started = time.monotonic()
+    await asyncio.gather(hear_the_burst(), telegram_delivers_what_the_listener_sends())
+    deadline = started + DEADLINE_SECONDS
+    while time.monotonic() < deadline:
+        if await unfinished(app) == (0, 0):
+            break
+        await asyncio.sleep(0.1)
+    elapsed = time.monotonic() - started
+
+    # What reached the bot: every post but the one over the cap and the two rounds of the
+    # sources that became protected. The copied sources' posts as copies, the rest forwards.
+    not_picked_up = len(TURNING_PROTECTED) * (POSTS_PER_SOURCE - 1)
+    reached = POSTS - 1 - not_picked_up
+    copies = [f for f in fake_mtproto.forwards if f.marker_text is not None]
+    forwards = [f for f in fake_mtproto.forwards if f.marker_text is None]
+    assert len(copies) == COPIED_SOURCES * POSTS_PER_SOURCE - 1
+    assert len(forwards) == reached - len(copies)
+    assert {f.from_chat_id for f in copies} == {source(n) for n in range(COPIED_SOURCES)}
+    # Nothing of the oversized post was downloaded, and it left one note.
+    assert not any(name.endswith(("-10-a", "video-10")) for name in fake_mtproto.downloaded)
+    master_texts = [
+        str(p.get("text")) for p in fake_telegram.posts("sendMessage") if p["chat_id"] == master
+    ]
+    assert [t for t in master_texts if t.startswith("Skipped")] == [
+        "Skipped a post from Source 10: it has a file over 50 MB, which is not copied from a "
+        "protected channel."
+    ]
+    # One alert for each source that became protected, however many posts it made after.
+    alerts = [
+        p["text"]
+        for p in fake_telegram.posts("sendMessage")
+        if p["chat_id"] == OPERATOR_TELEGRAM_ID and "Restrict saving content" in p["text"]
+    ]
+    assert sorted(alert.split(" has ")[0] for alert in alerts) == [
+        f"⚠ Source {n}" for n in TURNING_PROTECTED
+    ]
+    # Every copy and its marker are gone from the listener's chat with the bot.
+    deleted = {message_id for _, message_id in fake_mtproto.deleted_own}
+    assert {i for f in copies for i in (f.marker_id, *f.forwarded_ids)} <= deleted
+    # Nothing is left half-done; one post of each product is published and the rest wait
+    # as Duplicates, copies and forwards alike.
+    assert await unfinished(app) == (0, 0)
+    async with app.state.sessionmaker() as db:
+        drafts_left = (
+            await db.execute(text("SELECT status, count(*) FROM drafts GROUP BY status"))
+        ).all()
+        failed_jobs = await db.scalar(
+            text("SELECT count(*) FROM procrastinate_jobs WHERE status = 'failed'")
+        )
+        in_line = await db.scalar(
+            text(
+                "SELECT count(*) FROM listener_pickups "
+                "WHERE matched = 0 AND jsonb_array_length(forwarded_message_ids) = 0"
+            )
+        )
+    assert [tuple(row) for row in drafts_left] == [("ready", reached - PRODUCTS)]
+    assert (failed_jobs, in_line) == (0, 0)
+    to_destinations = [
+        r
+        for r in fake_telegram.requests
+        if r.delivered and r.method.startswith("send") and r.payload.get("chat_id") in DESTINATIONS
+    ]
+    assert Counter(r.payload["chat_id"] for r in to_destinations) == dict.fromkeys(
+        DESTINATIONS, PRODUCTS
+    )
+    sent = Counter((r.payload["chat_id"], _caption(r.payload)) for r in to_destinations)
+    assert max(sent.values()) == 1
+    assert len(fake_telegram.review_summaries()) == reached - PRODUCTS
+    assert sorted(call.product_url for call in fake_daraz.calls) == sorted(
+        product(n) for n in range(PRODUCTS)
+    )
+    assert fake_telegram.rate_limited == []
+    # Throughput, and how long the account's line took: its copies go one at a time.
+    shown = [
+        r.at
+        for r in fake_telegram.requests
+        if r.delivered and r.method.startswith("send") and r.payload.get("chat_id") == master
+    ]
+    converted_per_minute = reached / ((max(shown) - started) / MINUTE)
+    published_per_minute = PRODUCTS / ((max(r.at for r in to_destinations) - started) / MINUTE)
+    line_cleared = max(f.at for f in fake_mtproto.forwards) - started
+    last_forward = max(f.at for f in forwards) - started
+    print(
+        f"\nprotected burst: {reached} of {POSTS} posts reached the bot in {elapsed:.1f} s "
+        f"({len(copies)} copies of {COPY_SECONDS} s each, {len(forwards)} forwards, 1 over the "
+        f"cap, {not_picked_up} not picked up); the line was clear after {line_cleared:.1f} s, "
+        f"the last forward left it after {last_forward:.1f} s; shown at "
+        f"{converted_per_minute:.1f} and published at {published_per_minute:.1f} posts a "
+        f"shortened minute"
+    )
+    assert converted_per_minute >= CONVERSION_FLOOR
+    assert published_per_minute >= PUBLISHING_FLOOR

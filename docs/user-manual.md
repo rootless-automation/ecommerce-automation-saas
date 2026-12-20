@@ -64,6 +64,7 @@ Copy `backend/.env.example` to `backend/.env` and set:
 | `NGROK_AUTHTOKEN` | From the ngrok dashboard → **Your Authtoken** |
 | `TICK_SECRET` | Any long random string, made the same way as the webhook secret. The hourly check (A6) sends it. |
 | `CREDENTIALS_MASTER_KEY` | Encrypts operators' Daraz cookies, Cartup API keys and listener accounts: `python3 -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`. Changing it later means operators paste their cookies again and reconnect their listener account. |
+| `LISTENER_COPY_PROTECTED` | Optional, `true` by default. Whether operators may switch on **Copy protected posts** (B7) for channels with "Restrict saving content". Set it to `false` and restart to stop all copying at once; each channel's choice is kept. |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Only for listening (B6). Create a Telegram application at <https://my.telegram.org> → **API development tools**, under your own account, and copy its ID and hash. One application serves every operator. Without them, operators can't connect a listener account. |
 
 ### A3. Start the system
@@ -220,7 +221,7 @@ What the bot does with other messages:
 | A forwarded text post, or one with a photo, video, animation, document or audio | Posts the draft in your master channel |
 | A typed message or a command (not a forward) | Ignores it |
 | A forwarded sticker, voice note, video note or poll | Ignores it (not supported yet) |
-| A forward from a channel with "Restrict saving content" on | Telegram doesn't allow forwarding it |
+| A forward from a channel with "Restrict saving content" on | Telegram doesn't allow forwarding it. Such a channel is reached by listening to it with **Copy protected posts** on (B7). |
 
 Forwarding the same post again on purpose (a **re-forward**) creates a new draft.
 
@@ -391,6 +392,7 @@ Each row shows:
 | **Owner** / **Guest** | Whether the listener account created the chat, or is a member or admin of it. |
 | **Group** | The chat is a group, not a channel. Groups can be listened to as well. |
 | **Not joined** | The account has left this chat. It can't be listened to until the account joins again. |
+| **Protected** | The chat's owner has switched on Telegram's "Restrict saving content", so its posts can't be forwarded. See "Protected channels" below. |
 | The switch | Listening on or off for this chat. |
 | The dropdown | The chat's **approval mode** (B8). A chat starts at *Manual*. |
 
@@ -406,10 +408,47 @@ When listening is on for a chat:
   the bot.
 - An album is picked up as one draft.
 
-Two limits come from Telegram: a channel with "Restrict saving content" on can't be
-forwarded, so listening to it picks nothing up; and a destination channel can't be a
-listened channel (registering one as a destination switches its listening off), and
-neither can your master channel, so the system never republishes its own posts.
+A destination channel can't be a listened channel (registering one as a destination
+switches its listening off), and neither can your master channel, so the system never
+republishes its own posts.
+
+#### Protected channels
+
+A channel whose owner has switched on "Restrict saving content" is marked **Protected**.
+Telegram lets nobody forward its posts, so listening alone picks nothing up from it. Under
+a protected channel there is a second switch, **Copy protected posts**, which is off until
+you turn it on for that channel.
+
+With it on, the listener account sends the bot a **copy** of each post in place of a
+forward: the same text, formatting, photos, videos, album and link buttons, sent as a new
+message. From there the post is a draft like any other, with the channel's approval mode.
+
+Before you switch it on:
+
+- The channel's owner chose to restrict copying, and this goes against that choice. It
+  puts the listener account at more risk of being limited or banned by Telegram. Use a
+  spare account as the listener (B6), not your personal one.
+- A copy is slower than a forward, because the account downloads each file and sends it
+  again. During a campaign, a protected channel's posts hold up the others behind them.
+
+What a copy does not carry:
+
+| In the post | What happens |
+| --- | --- |
+| A file over 50 MB | The post is skipped. |
+| Text longer than the listener account may send (a Premium channel's long caption) | The post is skipped. |
+| Custom emoji | They arrive as ordinary emoji. |
+| Telegram refuses the copy, or doesn't answer three times in a row | The post is skipped. |
+
+Every skipped post leaves a line in your master channel saying which channel it came from
+and why, so nothing is lost without you knowing.
+
+When a channel you listen to **becomes** protected, its posts stop being picked up and the
+bot tells you once in your chat with it. Nothing is copied until you switch **Copy
+protected posts** on for that channel. When a channel stops being protected, its posts are
+forwarded again without any change from you.
+
+You can't send a single post of a protected channel to the bot by hand.
 
 ### B8. Approval modes and publishing settings
 
@@ -544,7 +583,7 @@ made your listener account wait for longer than your catch-up window (B8) is ski
 | Every Cartup link fails with "connection expired" or "Cartup isn't connected" | Paste your Cartup API key (B4b), then press **Retry**. |
 | The Listener card says the server can't connect Telegram accounts yet | The system owner hasn't set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` (A2). |
 | The Listener card says the account belongs to another operator | That Telegram account is already someone's listener or their own login. Connect a different one. |
-| A listened channel's posts don't arrive | Check that the switch is on, that the post has a Daraz or Cartup link, and that the Listener status is **Active** with a recent **Last post received**. A channel with "Restrict saving content" can't be listened to. |
+| A listened channel's posts don't arrive | Check that the switch is on, that the post has a Daraz or Cartup link, and that the Listener status is **Active** with a recent **Last post received**. A channel marked **Protected** is picked up only with **Copy protected posts** on (B7). |
 | A listened channel set to Auto still asks for review | The draft wasn't clean (a failed link, text too long, or a duplicate), you have no destination channel, or the auto-publish limit was reached (B8). |
 
 ---

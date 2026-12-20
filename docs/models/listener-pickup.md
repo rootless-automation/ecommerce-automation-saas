@@ -26,6 +26,7 @@ A post the listener picked up in a listened channel and forwarded to the bot. It
 | `picked_up_at` | timestamptz | default now, indexed | When it was picked up |
 | `attempted_at` | timestamptz | default now | When the latest forward attempt started |
 | `matched` | int | default 0 | How many of its messages the bot has received as the listener's forwards |
+| `copy_token` | varchar(64) | null | Set when the post goes to the bot as a Copy (ADR-0013): the token in the marker message the copy replies to, by which the webhook finds this pickup |
 
 ## Relationships
 
@@ -45,4 +46,4 @@ Many-to-one to [`users`](user.md) and to [`listened_channels`](listened-channel.
 
 ## Notes
 
-The unique constraint on `(user_id, chat_id, message_id)` is what makes a post heard twice (live and in catch-up) count once. A pickup skipped because its merchants are expired is kept for the same reason. It is stored with `matched` equal to its message count, so the operator forwarding that post by hand is not taken for the listener. `chat_id` repeats the listened channel's `chat_id` without a constraint between them. Migration `0020` backfilled `origin_chat_id` and `origin_message_ids` with raw SQL.
+The unique constraint on `(user_id, chat_id, message_id)` is what makes a post heard twice (live and in catch-up) count once. A pickup skipped because its merchants are expired is kept for the same reason. It is stored with `matched` equal to its message count, so the operator forwarding that post by hand is not taken for the listener. A post that could not be copied is settled the same way, so it is not picked up again. For a Copy, `forwarded_message_ids` holds the marker's ID and then the copy's. `chat_id` repeats the listened channel's `chat_id` without a constraint between them. Migration `0020` backfilled `origin_chat_id` and `origin_message_ids` with raw SQL.

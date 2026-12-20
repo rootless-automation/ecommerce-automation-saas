@@ -71,6 +71,8 @@ async def test_lists_the_channels_and_groups_the_account_joined_all_off(
         "role": "guest",
         "listening": False,
         "approval_mode": "manual",
+        "protected": False,
+        "copy_protected": False,
     }
     assert channels[DEAL_HUNTERS_GROUP]["kind"] == "group"
     assert not any(c["listening"] for c in channels.values())

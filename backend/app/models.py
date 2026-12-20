@@ -424,6 +424,12 @@ class ListenedChannel(Base):
     # starts after it. Set to the chat's latest message when first switched on (no
     # backlog); null until then.
     last_seen_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    # A Protected channel (ADR-0013), as Telegram last said: its owner has "Restrict
+    # saving content" on, so its posts can't be forwarded.
+    protected: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    # The operator's "Copy protected posts" choice: while the channel is protected, its
+    # posts go to the bot as copies. Kept while it is not protected.
+    copy_protected: Mapped[bool] = mapped_column(Boolean, server_default=false())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -469,6 +475,9 @@ class ListenerPickup(Base):
     # Each is matched once, so the operator forwarding the same post by hand later (from
     # their own account, also the listener) is not taken for the listener.
     matched: Mapped[int] = mapped_column(Integer, server_default="0")
+    # Set when the post goes to the bot as a Copy (ADR-0013): the token in the marker
+    # message the copy replies to, by which the webhook finds this pickup.
+    copy_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class PublishingSettings(Base):
