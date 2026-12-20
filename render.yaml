@@ -48,6 +48,11 @@ services:
       # The system owner's Telegram ID: the bot sends them the access requests.
       - key: OWNER_TELEGRAM_ID
         sync: false
+      # Whether posts of channels with "Restrict saving content" may be copied to the bot,
+      # for the channels whose operator switched that on (ADR-0013). Set to "false" and
+      # restart to stop all copying.
+      - key: LISTENER_COPY_PROTECTED
+        value: "true"
       # The bot's username without the @.
       - key: TELEGRAM_BOT_USERNAME
         sync: false

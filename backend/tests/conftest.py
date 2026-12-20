@@ -387,7 +387,8 @@ class Portal:
         return await self.http.get("/api/listener/channels")
 
     async def set_listened_channel(self, chat_id: int, **changes: Any) -> httpx.Response:
-        """Switch listening on or off (`listening`), or set the `approval_mode`."""
+        """Switch listening on or off (`listening`), set the `approval_mode`, or switch
+        Copy protected posts on or off (`copy_protected`)."""
         return await self.http.put(
             f"/api/listener/channels/{chat_id}",
             json=changes,

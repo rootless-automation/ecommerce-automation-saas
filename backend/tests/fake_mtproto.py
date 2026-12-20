@@ -7,9 +7,13 @@ secrets, so tests can check they never leave the server.
 Connected clients hear posts made with `post` in the chats their account is in, and their
 forwards are recorded; `bot_updates` turns a forward into the updates the bot's webhook
 receives, as Telegram would deliver them.
+
+A chat can be protected ("Restrict saving content", ADR-0013): a forward from it is refused,
+and a copy (`FakeClient.copy`) is recorded like a forward, with its marker message.
 """
 
 import asyncio
+import dataclasses
 import itertools
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
@@ -17,11 +21,14 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.listener import marker
 from app.listener.mtproto import (
     Account,
+    CannotCopy,
     ChannelPost,
     ChatKind,
     CodeSent,
+    CopyProblem,
     Dialog,
     ForwardOrigin,
     LoginRefused,
@@ -51,6 +58,8 @@ class FakePost:
     entities: list[dict[str, Any]] = field(default_factory=list)
     buttons: list[list[dict[str, str]]] = field(default_factory=list)
     photo: str | None = None
+    # The photo's size in bytes, as Telegram tells before anything is downloaded.
+    file_size: int = 80_000
     date: int = 1764300000
     sender_id: int | None = None
     via_bot_id: int | None = None
@@ -82,6 +91,10 @@ class FakeForward:
     forwarded_ids: list[int]
     delivered: bool = False
     at: float = field(default_factory=time.monotonic)
+    # For a copy: its marker message's text and ID in the chat with `to`
+    # (`forwarded_ids` are then the copy's own messages, after the marker).
+    marker_text: str | None = None
+    marker_id: int | None = None
 
 
 @dataclass
@@ -118,6 +131,13 @@ class FakeMtproto:
     # Called inside each forward, before it returns: Telegram delivering the forward to
     # the bot before the listener has heard back.
     during_forward: Any = None
+    # Chats with "Restrict saving content" on, and whether Telegram says so with each
+    # post heard (it may not: the forward's refusal is then the first sign).
+    protected: set[int] = field(default_factory=set)
+    posts_say_protected: bool = True
+    # The next copies fail like this (once each), and the files copies downloaded.
+    next_copy_failures: list[Exception] = field(default_factory=list)
+    downloaded: list[str] = field(default_factory=list)
     _listening: dict[str, Any] = field(default_factory=dict)
     # Sessions whose live client is to lose its connection.
     _dropped: set[str] = field(default_factory=set)
@@ -151,7 +171,18 @@ class FakeMtproto:
         owner: bool = False,
     ) -> None:
         """The account joins a chat (in the Telegram app); `owner`: it created the chat."""
-        self.accounts[phone].dialogs.append(Dialog(chat_id, title, username, kind, owner))
+        self.accounts[phone].dialogs.append(
+            Dialog(chat_id, title, username, kind, owner, chat_id in self.protected)
+        )
+
+    def protect(self, chat_id: int, on: bool = True) -> None:
+        """The chat's owner switches "Restrict saving content" on (or off)."""
+        (self.protected.add if on else self.protected.discard)(chat_id)
+        for account in self.accounts.values():
+            account.dialogs[:] = [
+                dataclasses.replace(d, protected=on) if d.chat_id == chat_id else d
+                for d in account.dialogs
+            ]
 
     def leave(self, phone: str, chat_id: int) -> None:
         dialogs = self.accounts[phone].dialogs
@@ -160,7 +191,7 @@ class FakeMtproto:
     def rename(self, phone: str, chat_id: int, title: str, username: str | None = None) -> None:
         dialogs = self.accounts[phone].dialogs
         dialogs[:] = [
-            Dialog(d.chat_id, title, username, d.kind, d.is_owner) if d.chat_id == chat_id else d
+            dataclasses.replace(d, title=title, username=username) if d.chat_id == chat_id else d
             for d in dialogs
         ]
 
@@ -296,7 +327,13 @@ class FakeMtproto:
         for post in posts:
             self.posted[(chat_id, post.message_id)] = post
         self.history.setdefault(chat_id, {})[posts[0].message_id] = posts
-        return _channel_post(chat_id, posts)
+        return self._channel_post(chat_id, posts)
+
+    def _channel_post(self, chat_id: int, posts: tuple[FakePost, ...]) -> ChannelPost:
+        return dataclasses.replace(
+            _channel_post(chat_id, posts),
+            protected=chat_id in self.protected if self.posts_say_protected else None,
+        )
 
     def _kind(self, account: FakeAccount, chat_id: int) -> ChatKind:
         return next(d.kind for d in account.dialogs if d.chat_id == chat_id)
@@ -310,8 +347,24 @@ class FakeMtproto:
         album = len(forward.posts) > 1
         updates = []
         origin: dict[str, Any]
+        private = {
+            "chat": {"id": user_id, "type": "private", "first_name": "Listener"},
+            "from": {"id": user_id, "is_bot": False, "first_name": "Listener"},
+        }
+        marker_message: dict[str, Any] | None = None
+        if forward.marker_text is not None:
+            # A copy: the marker first, then the copy's messages replying to it.
+            marker_message = {
+                "message_id": forward.marker_id,
+                "date": forward.posts[0].date + 4,
+                **private,
+                "text": forward.marker_text,
+            }
+            updates.append({"update_id": next(self._update_ids), "message": marker_message})
         for post, forwarded_id in zip(forward.posts, forward.forwarded_ids, strict=True):
-            if post.forward_origin is not None:
+            if marker_message is not None:
+                origin = {}
+            elif post.forward_origin is not None:
                 origin = post.forward_origin
             elif self._kind(forward.account, forward.from_chat_id) is ChatKind.CHANNEL:
                 dialog = next(
@@ -333,13 +386,11 @@ class FakeMtproto:
                 }
             else:
                 origin = {"type": "hidden_user", "sender_user_name": "Someone", "date": post.date}
-            message: dict[str, Any] = {
-                "message_id": forwarded_id,
-                "date": post.date + 5,
-                "chat": {"id": user_id, "type": "private", "first_name": "Listener"},
-                "from": {"id": user_id, "is_bot": False, "first_name": "Listener"},
-                "forward_origin": origin,
-            }
+            message: dict[str, Any] = {"message_id": forwarded_id, "date": post.date + 5, **private}
+            if marker_message is not None:
+                message["reply_to_message"] = marker_message
+            else:
+                message["forward_origin"] = origin
             if post.photo is not None:
                 message["photo"] = [
                     {"file_id": post.photo, "file_unique_id": post.photo, "width": 90, "height": 90}
@@ -350,7 +401,8 @@ class FakeMtproto:
             else:
                 message["text"] = post.text
                 message["entities"] = post.entities
-            if post.buttons:
+            if post.buttons and marker_message is None:
+                # A user account can't attach buttons: a copy has none of its own.
                 message["reply_markup"] = {"inline_keyboard": post.buttons}
             if album:
                 message["media_group_id"] = f"fwd-{forward.forwarded_ids[0]}"
@@ -411,7 +463,11 @@ class FakeClient:
         if self.fake.during_history is not None:
             await self.fake.during_history()
         found = self.fake.history.get(chat_id, {})
-        return [_channel_post(chat_id, found[first]) for first in sorted(found) if first > after_id]
+        return [
+            self.fake._channel_post(chat_id, found[first])
+            for first in sorted(found)
+            if first > after_id
+        ]
 
     async def latest_message_id(self, chat_id: int) -> int | None:
         self.fake._alive(self.session)
@@ -424,12 +480,51 @@ class FakeClient:
         self.fake._alive(self.session)
         if self.fake.next_forward_refusals:
             raise self.fake.next_forward_refusals.pop(0)
+        if from_chat_id in self.fake.protected:
+            raise LoginRefused(Refusal.FORWARDS_RESTRICTED)
         posts = [self.fake.posted[(from_chat_id, m)] for m in message_ids]
         forwarded = [next(self.fake._ids) + 5000 for _ in posts]
         self.fake.forwards.append(FakeForward(self._account, from_chat_id, posts, to, forwarded))
         if self.fake.during_forward is not None:
             await self.fake.during_forward()
         return forwarded
+
+    async def copy(
+        self,
+        from_chat_id: int,
+        message_ids: Sequence[int],
+        to: str | int,
+        *,
+        token: str,
+        max_file_bytes: int,
+    ) -> list[int]:
+        self.fake._alive(self.session)
+        if self.fake.next_forward_refusals:
+            raise self.fake.next_forward_refusals.pop(0)
+        if self.fake.next_copy_failures:
+            raise self.fake.next_copy_failures.pop(0)
+        posts = [self.fake.posted[(from_chat_id, m)] for m in message_ids]
+        for post in posts:
+            if post.photo is not None and post.file_size > max_file_bytes:
+                raise CannotCopy(CopyProblem.TOO_LARGE, f"{post.file_size} bytes")
+        self.fake.downloaded += [post.photo for post in posts if post.photo is not None]
+        marker_id = next(self.fake._ids) + 5000
+        copied = [next(self.fake._ids) + 5000 for _ in posts]
+        buttons = [row for post in posts for row in post.buttons]
+        self.fake.forwards.append(
+            FakeForward(
+                self._account,
+                from_chat_id,
+                posts,
+                to,
+                copied,
+                marker_text=marker.compose(token, buttons),
+                marker_id=marker_id,
+            )
+        )
+        if self.fake.during_forward is not None:
+            await self.fake.during_forward()
+        return [marker_id, *copied]
 
     async def delete_own(self, chat: str | int, message_ids: Sequence[int]) -> None:
         self.fake._alive(self.session)

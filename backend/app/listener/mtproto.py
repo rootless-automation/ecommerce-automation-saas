@@ -38,13 +38,15 @@ class ChatKind(StrEnum):
 class Dialog:
     """A chat the account is in. `chat_id` is in the Bot API's form (-100… for channels
     and supergroups), so it compares with destination channels' chat IDs. `is_owner`: the
-    account created the chat (being an admin there isn't owning it)."""
+    account created the chat (being an admin there isn't owning it). `protected`: its
+    owner has "Restrict saving content" on, so its posts can't be forwarded (ADR-0013)."""
 
     chat_id: int
     title: str
     username: str | None
     kind: ChatKind
     is_owner: bool = False
+    protected: bool = False
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,9 @@ class ChannelPost:
     # A post that is itself a forward (a repost of another channel, say): where it came
     # from. The bot then sees that origin, not this chat.
     forwarded_from: ForwardOrigin | None = None
+    # Whether the chat is protected ("Restrict saving content"), when Telegram said so
+    # with the post; None when it didn't.
+    protected: bool | None = None
 
 
 OnPost = Callable[[ChannelPost], Awaitable[None]]
@@ -113,6 +118,8 @@ class Refusal(StrEnum):
     # The session no longer works: logged out from another device, revoked, or the
     # account deactivated or banned.
     SESSION_ENDED = "session_ended"
+    # A forward from a protected chat ("Restrict saving content").
+    FORWARDS_RESTRICTED = "forwards_restricted"
     OTHER = "other"
 
 
@@ -129,6 +136,9 @@ _REASONS = {
     Refusal.SESSION_ENDED: (
         "Telegram ended this account's session (logged out from another device, revoked, "
         "or the account limited or banned)."
+    ),
+    Refusal.FORWARDS_RESTRICTED: (
+        "Telegram doesn't allow forwarding from this chat: its owner has restricted saving content."
     ),
 }
 
@@ -157,6 +167,27 @@ class LoginRefused(Exception):
 
 class TelegramUnreachable(Exception):
     """Telegram could not be reached (network, timeout). Trying again may work."""
+
+
+class CopyProblem(StrEnum):
+    # A file is over the size the caller allows (found before anything is downloaded).
+    TOO_LARGE = "too_large"
+    # Telegram refuses the text or caption: longer than the account may send.
+    TOO_LONG = "too_long"
+    # No answer in time, while downloading or sending. Trying again may work.
+    NO_ANSWER = "no_answer"
+    # Any other refusal by Telegram.
+    REFUSED = "refused"
+
+
+class CannotCopy(Exception):
+    """A post could not be sent as a copy (`Client.copy`). Nothing of it is left in the
+    chat it was to go to."""
+
+    def __init__(self, problem: CopyProblem, detail: str = "") -> None:
+        super().__init__(detail or problem.value)
+        self.problem = problem
+        self.detail = detail
 
 
 class MtprotoUnavailable(Exception):
@@ -198,6 +229,25 @@ class Client(Protocol):
     ) -> list[int]:
         """Forward messages (an album as one grouped forward) to `to`, a username or user
         ID. Returns the forwarded messages' IDs in the chat with `to`."""
+        ...
+
+    async def copy(
+        self,
+        from_chat_id: int,
+        message_ids: Sequence[int],
+        to: str | int,
+        *,
+        token: str,
+        max_file_bytes: int,
+    ) -> list[int]:
+        """Send `to` a copy of a post that can't be forwarded (ADR-0013): first a marker
+        message (app.listener.marker) holding `token` and the post's URL buttons, then
+        the post's text and media as new messages replying to it (an album as one album).
+        Media goes through temporary files, gone when this returns or raises. Returns the
+        IDs of the marker and the copy in the chat with `to`; nothing when the post is
+        gone. Raises CannotCopy (NO_ANSWER when no answer came in time: it has a
+        longer limit than other requests), and LoginRefused for a FloodWait or an ended
+        session."""
         ...
 
     async def delete_own(self, chat: str | int, message_ids: Sequence[int]) -> None:

@@ -27,7 +27,7 @@ from app import publishing_settings
 from app.config import Settings
 from app.jobs import Jobs
 from app.links.merchants import enabled_adapters
-from app.listener import catch_up, connection, pickups
+from app.listener import catch_up, connection, pickups, protected
 from app.listener.connection import ActiveSession
 from app.listener.mtproto import (
     ChannelPost,
@@ -66,6 +66,7 @@ class Listener:
             bot_id=bot_id,
             adapters=enabled_adapters(),
             flood_wait_max_seconds=settings.listener_flood_wait_max_seconds,
+            copy_protected=settings.listener_copy_protected,
         )
         self._line = pickups.ForwardLine(gap_seconds=settings.listener_forward_gap_seconds)
         self._tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
@@ -114,6 +115,19 @@ class Listener:
         """Delete forwards from the listener's own side of its chat with the bot."""
         async with self.client(user_id) as client:
             await client.delete_own(self._forwarding.forward_to, message_ids)
+
+    @property
+    def copy_available(self) -> bool:
+        """Whether protected channels' posts may be copied at all (ADR-0013): the system
+        owner's setting."""
+        return self._forwarding.copy_protected
+
+    async def record_protected(self, channel: ListenedChannel, is_protected: bool) -> None:
+        """A listened channel is protected, or not, as Telegram says now (the caller
+        commits): see `protected.record`."""
+        await protected.record(
+            self._jobs, channel, is_protected, copy_available=self.copy_available
+        )
 
     def listening(self, user_id: uuid.UUID) -> bool:
         """The operator's listener is connected to Telegram right now (not reconnecting,

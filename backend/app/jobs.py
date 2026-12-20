@@ -407,6 +407,28 @@ class Jobs:
                 queueing_lock=f"delete_listener_forward:{pickup_id}",
             ).defer_async(pickup_id=str(pickup_id))
 
+    async def defer_protected_channel_alert(
+        self, user_id: uuid.UUID, channel_id: uuid.UUID
+    ) -> None:
+        """Alert the operator that a listened channel became protected (one waiting alert
+        per channel)."""
+        with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+            await self._app.configure_task(
+                "protected_channel_alert", queueing_lock=f"protected_channel_alert:{channel_id}"
+            ).defer_async(user_id=str(user_id), channel_id=str(channel_id))
+
+    async def defer_copy_skipped_note(
+        self, pickup_id: uuid.UUID, *, problem: str, detail: str, attempts: int
+    ) -> None:
+        """Note in the master channel that a protected channel's post was not copied (one
+        per pickup)."""
+        with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+            await self._app.configure_task(
+                "copy_skipped_note", queueing_lock=f"copy_skipped_note:{pickup_id}"
+            ).defer_async(
+                pickup_id=str(pickup_id), problem=problem, detail=detail, attempts=attempts
+            )
+
     async def defer_access_request_alert(self, telegram_user_id: int) -> None:
         """Tell the system owner about an access request (one waiting alert per ID)."""
         with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
