@@ -45,7 +45,8 @@ function Switch({
 
 /** The channels and groups the listener account is in: switch listening on per channel,
  * and choose its approval mode. Everything starts off. Own destination channels are left
- * out by the server. `onListenerChanged`: the connection may have stopped working (the
+ * out by the server. A protected channel (its owner restricted saving content) is marked,
+ * and is picked up only with its own "Copy protected posts" switch on. `onListenerChanged`: the connection may have stopped working (the
  * card then offers Reconnect). */
 export function ListenedChannels({
   csrfToken,
@@ -55,6 +56,7 @@ export function ListenedChannels({
   onListenerChanged: () => void;
 }) {
   const [channels, setChannels] = useState<ListenedChannel[] | null>(null);
+  const [copyAvailable, setCopyAvailable] = useState(true);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +66,10 @@ export function ListenedChannels({
     setError(null);
     api
       .listenedChannels()
-      .then(({ channels }) => setChannels(channels))
+      .then(({ channels, copy_available }) => {
+        setChannels(channels);
+        setCopyAvailable(copy_available);
+      })
       .catch((e) => {
         setError(errorMessage(e));
         if (e instanceof ApiError && e.status === 409) onListenerChanged();
@@ -137,6 +142,11 @@ export function ListenedChannels({
                   )}
                   {channel.kind === "group" && <Badge tone="neutral">Group</Badge>}
                   {!channel.joined && <Badge tone="warning">Not joined</Badge>}
+                  {channel.protected && (
+                    <Badge tone="warning" title="Its owner has “Restrict saving content” on: its posts can't be forwarded">
+                      Protected
+                    </Badge>
+                  )}
                 </div>
                 <p className="mt-0.5 truncate font-mono text-xs text-fg-muted">
                   {channel.username ? `@${channel.username}` : channel.chat_id}
@@ -158,6 +168,36 @@ export function ListenedChannels({
                 disabled={busy !== null || (!channel.joined && !channel.listening)}
                 onChange={(on) => update(channel, { listening: on })}
               />
+              {channel.protected && (
+                <div className="flex basis-full items-start gap-3 rounded-lg bg-surface-muted px-3 py-2.5">
+                  {copyAvailable ? (
+                    <>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-fg">Copy protected posts</p>
+                        <p className="mt-0.5 text-sm text-fg-muted">
+                          {channel.copy_protected
+                            ? "Posts are copied to the bot, not forwarded."
+                            : "Off: nothing is picked up from this channel."}{" "}
+                          Its owner has restricted saving and forwarding. Copying goes against
+                          that choice and puts your listener account at more risk, so use a spare
+                          account. A post with a file over 50 MB is skipped.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={channel.copy_protected}
+                        label={`Copy protected posts from ${channel.title}`}
+                        disabled={busy !== null}
+                        onChange={(on) => update(channel, { copy_protected: on })}
+                      />
+                    </>
+                  ) : (
+                    <p className="text-sm text-fg-muted">
+                      Its owner has restricted saving and forwarding, so nothing is picked up from
+                      this channel. Copying protected posts is not available on this system.
+                    </p>
+                  )}
+                </div>
+              )}
             </li>
           ))}
         </ul>

@@ -4,14 +4,14 @@
 
 **Blocked by:** 02, 03, 04.
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (the docs are done; the live check is left)
 
 ## Decisions
 
-- [ ] `docs/user-manual.md`: B3's line on hand forwards from a protected channel points to listening with *Copy protected posts*; B7 describes the *Protected* mark, the switch, what a Copy keeps and what is skipped; the troubleshooting line no longer says such a channel can't be listened to; the system owner's part names `LISTENER_COPY_PROTECTED`.
-- [ ] `render.yaml` and `backend/.env.example` carry `LISTENER_COPY_PROTECTED`.
-- [ ] `.scratch/follow-the-source/spec.md`: an edited post goes to the bot through the same seam; a text-only edit of a copied post sends the text alone.
-- [ ] Model docs, if `docs/` describes `listened_channels` and `listener_pickups`.
+- [x] `docs/user-manual.md`: B3's line on hand forwards from a protected channel points to listening with *Copy protected posts*; B7 describes the *Protected* mark, the switch, what a Copy keeps and what is skipped; the troubleshooting line no longer says such a channel can't be listened to; the system owner's part names `LISTENER_COPY_PROTECTED`.
+- [x] `render.yaml` and `backend/.env.example` carry `LISTENER_COPY_PROTECTED`.
+- [x] `.scratch/follow-the-source/spec.md`: an edited post goes to the bot through the same seam; a text-only edit of a copied post sends the text alone.
+- [x] Model docs, if `docs/` describes `listened_channels` and `listener_pickups`.
 
 ## Live check (needs a spare Telegram account and a protected test channel: ready-for-human)
 

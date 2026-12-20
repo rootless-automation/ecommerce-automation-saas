@@ -4,7 +4,7 @@
 
 **Blocked by:** nothing.
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Columns
 
@@ -14,6 +14,6 @@
 
 ## Acceptance
 
-- [ ] One migration, one Alembic head, runs on a database at the previous head.
-- [ ] The released code runs unchanged on the new schema (defaults, nullable).
-- [ ] Only models and the migration file are on `migration`.
+- [x] One migration, one Alembic head, runs on a database at the previous head.
+- [x] The released code runs unchanged on the new schema (defaults, nullable).
+- [x] Only models and the migration file are on `migration`.
