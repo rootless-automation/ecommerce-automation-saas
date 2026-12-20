@@ -11,7 +11,7 @@ A person who uses the system with their own affiliate accounts and destination c
 _Avoid_: User, admin, customer, tenant
 
 **Forwarded post**:
-A Telegram post forwarded to the bot, by the operator or by their **Listener connection**; the only way content enters the system.
+A Telegram post that reaches the bot: forwarded by the operator, or forwarded by their **Listener connection**, or sent by it as a **Copy** when the post is in a **Protected channel**. It is the only way content enters the system. "Forwarded by hand" always means by the operator.
 _Avoid_: Ingested message, source post, scraped post
 
 **Album**:
@@ -27,12 +27,20 @@ Any third-party Telegram channel or group the operator finds deals in. The syste
 _Avoid_: Master channel (until ADR-0006 this was its name; a **Master channel** is now the operator's own staging channel)
 
 **Listener connection**:
-An operator's own Telegram account, connected in the portal, that the system uses to read **Listened channels** and forward their posts to the bot. It can expire, like a **Merchant connection**.
+An operator's own Telegram account, connected in the portal, that the system uses to read **Listened channels** and forward their posts to the bot (or send a **Copy** of them, from a **Protected channel**). It can expire, like a **Merchant connection**.
 _Avoid_: User session, Telethon session, userbot
 
 **Listened channel**:
 A **Source channel** the operator has switched listening on for. Posts in it with a link of an enabled **Merchant** are forwarded to the bot automatically. It has its own **Approval mode**, and a *Follow edits and deletions* switch (on by default) that decides whether its posts become **Followed posts**. The portal marks each chat the **Listener connection** is in as *Owner* (its account created the chat) or *Guest* (any other member, admins included).
 _Avoid_: Rule, subscription
+
+**Protected channel**:
+A **Source channel** whose owner has switched on Telegram's "Restrict saving content", so that nobody can forward its posts. The portal marks it *Protected*. As a **Listened channel** it is picked up only while its *Copy protected posts* switch is on, which is off until the operator turns it on for that channel: a Listened channel that becomes protected stops being picked up, with one alert in the **Operator chat**, and one that stops being protected is forwarded from again. The operator cannot forward its posts by hand. The system owner can switch copying off for every operator. See ADR-0013.
+_Avoid_: Restricted channel, private channel (a private channel is one without a public link), noforwards
+
+**Copy**:
+What the **Listener connection** sends the bot in place of a forward, for a post in a **Protected channel** whose *Copy protected posts* switch is on: the same text, media and URL buttons, sent as a new message. From the bot on it is a **Forwarded post** like any other, with the same **Approval mode**, **Duplicate** check and following. A post arrives whole or not at all: one with a file over 50 MB, with text longer than the listener account may send, or that still fails after three attempts is skipped, with a note in the **Master channel** saying from where and why. Custom emoji arrive as standard emoji.
+_Avoid_: Clone, repost, re-upload, mirror
 
 ### Links
 
@@ -102,11 +110,11 @@ A **Draft** whose post someone edited in the **Master channel** while it was wai
 A **Draft** with no **Failed links**, whose text fits Telegram's length limit (shorter for a post with media), which is not a **Duplicate**, and which had no **Freebie link** removed. Only clean drafts auto-publish.
 
 **Duplicate**:
-A post picked up from a **Listened channel** whose set of product **Product keys** (pages and shops do not count, see **Page link** and **Shop link**) equals that of another post of the same operator that was decided within the **Duplicate window**: published (to all destination channels, to some, or possibly), rejected, or being published at that moment. A post that is only waiting in the **Master channel** makes nothing a Duplicate, and neither does one whose publishing failed everywhere. It is checked when the post arrives and again at the instant it would auto-publish, so of several copies one is published. It becomes a **Draft** that waits for the operator, with a note naming the decided post and what happened to it. When a post is decided, every other waiting draft with the same products gets that note and keeps its buttons. A post forwarded by hand is never a Duplicate, though it gets the note while it waits, and a later pickup can be a Duplicate of it. A post removed by a **Source deletion** is forgotten, so a corrected repost is not a Duplicate of it. See ADR-0008 and ADR-0011.
+A post picked up from a **Listened channel** whose set of product **Product keys** (pages and shops do not count, see **Page link** and **Shop link**) equals that of another post of the same operator that was decided within the **Duplicate window**: published (to all destination channels, to some, or possibly), rejected, or being published at that moment. A post that is only waiting in the **Master channel** makes nothing a Duplicate, and neither does one whose publishing failed everywhere. It is checked when the post arrives and again at the instant it would auto-publish, so of several posts of the same products one is published. It becomes a **Draft** that waits for the operator, with a note naming the decided post and what happened to it. When a post is decided, every other waiting draft with the same products gets that note and keeps its buttons. A post forwarded by hand is never a Duplicate, though it gets the note while it waits, and a later pickup can be a Duplicate of it. A post removed by a **Source deletion** is forgotten, so a corrected repost is not a Duplicate of it. See ADR-0008 and ADR-0011.
 _Avoid_: Repeat, repost (a **Re-forward** is the deliberate one)
 
 **Duplicate window**:
-How long after a post is published or rejected a copy of it is a **Duplicate**: 24 hours by default, set in **Publishing settings**, or off. It runs from the decision, not from the post's arrival, and a copy that is itself published or rejected starts it again.
+How long after a post is published or rejected another post of the same products is a **Duplicate**: 24 hours by default, set in **Publishing settings**, or off. It runs from the decision, not from the post's arrival, and such a post that is itself published or rejected starts it again.
 
 **Approval mode**:
 How a **Draft** leaves the **Master channel** for the **Destination channels**: *Manual* (the operator presses Publish now or Reject) or *Auto-publish when clean* (a **Clean draft** publishes without waiting; anything else falls back to Manual). Set on each **Listened channel**, and once in **Publishing settings** for posts the operator forwards by hand.
