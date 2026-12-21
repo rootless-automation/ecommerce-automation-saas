@@ -272,8 +272,8 @@ more than one. The key is stored encrypted and is never shown again. **Disconnec
 deletes it.
 
 A Cartup link in a post becomes a link like `https://cartup.trk2afse.com/UKvAE0`. Products
-(`cartup.com/product/…`), shops (`cartup.com/shop/…`) and campaign pages
-(`cartup.com/sl-dpb/…`) are converted; another affiliate's `cartup.trk2afse.com` link is
+(`cartup.com/product/…`), shops (`cartup.com/shop/…`), campaign pages
+(`cartup.com/sl-dpb/…`) and dashboard pages (`cartup.com/dashboard/…`) are converted; another affiliate's `cartup.trk2afse.com` link is
 followed to its page first. Other Cartup pages are published as they are.
 
 Until you connect Cartup, every Cartup link fails with "Cartup isn't connected. Paste your

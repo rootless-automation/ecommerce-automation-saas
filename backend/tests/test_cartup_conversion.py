@@ -93,6 +93,26 @@ async def test_a_product_a_shop_and_a_page_become_the_operators_short_links(
     assert buttons(summary) == ["Publish now", "Reject"]
 
 
+async def test_a_dashboard_page_becomes_the_operators_short_link(
+    log_in: LogIn,
+    fake_telegram: FakeTelegram,
+    fake_affise: FakeAffise,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+) -> None:
+    await cartup_operator(log_in, fake_telegram, fake_affise)
+
+    await send_update(
+        hand_forward("Collect your vouchers:", "https://cartup.com/dashboard/vouchers?clickid=6b22")
+    )
+    await run_jobs()
+
+    assert [c.path for c in fake_affise.calls] == ["/dashboard/vouchers"]
+    link = fake_affise.made_for("/dashboard/vouchers")
+    assert previews(fake_telegram) == [f"Collect your vouchers: {link}"]
+    assert summary_lines(fake_telegram)[:2] == ["Cartup ×1 ✓", "• cartup:page:/dashboard/vouchers"]
+
+
 @pytest.mark.parametrize(
     "tracking_link",
     [

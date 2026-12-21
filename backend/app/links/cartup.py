@@ -67,8 +67,9 @@ _NAME = r"(?!\.{1,2}(?:/|$))[A-Za-z0-9._~-]+"
 _PRODUCT_PAGE = re.compile(rf"/product/({_NAME})/?")
 # A seller's shop (a Shop link, CONTEXT.md): its home page, and nothing deeper.
 _SHOP_PAGE = re.compile(rf"/shop/({_NAME})/?")
-# A campaign page (a Page link, CONTEXT.md), e.g. "/sl-dpb/mega/mega-16-off-voucher".
-_CAMPAIGN_PAGE = re.compile(rf"(/sl-dpb(?:/{_NAME})+)/?")
+# A campaign page or a dashboard page (a Page link, CONTEXT.md), e.g.
+# "/sl-dpb/mega/mega-16-off-voucher" or "/dashboard/vouchers".
+_PAGE = re.compile(rf"(/(?:sl-dpb|dashboard)(?:/{_NAME})+)/?")
 
 # Product keys that would read as another kind of link's, were a product's slug one of
 # these: "cartup:page" is a page's key, "cartup:shop" a shop's (app.links.merchants).
@@ -130,7 +131,7 @@ class CartupAdapter:
         if (shop := _SHOP_PAGE.fullmatch(path)) is not None:
             name = shop.group(1)
             return _product(_key(name, kind=SHOP_KEY_PART), f"/shop/{name}")
-        if (page := _CAMPAIGN_PAGE.fullmatch(path)) is not None:
+        if (page := _PAGE.fullmatch(path)) is not None:
             return _product(_key(page.group(1), kind=PAGE_KEY_PART), page.group(1))
         return None
 
