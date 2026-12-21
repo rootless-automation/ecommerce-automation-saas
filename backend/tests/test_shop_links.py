@@ -184,7 +184,7 @@ async def test_a_shop_daraz_refuses_is_a_failed_link_published_with_its_clean_ur
     assert all(p["text"] == f"Jamuna's official store: {SHOP_CLEAN}" for p in published)
 
 
-async def test_a_listened_post_with_only_a_shop_link_auto_publishes_and_is_never_a_duplicate(
+async def test_a_listened_post_with_only_the_shop_link_of_one_published_is_a_duplicate(
     log_in: LogIn,
     fake_mtproto: FakeMtproto,
     fake_telegram: FakeTelegram,
@@ -199,9 +199,10 @@ async def test_a_listened_post_with_only_a_shop_link_auto_publishes_and_is_never
     await fake_mtproto.post(GADGET_DEALS, channel_post(20, "Jamuna TV sale at", SHOP_CLEAN))
     await deliver(fake_mtproto, send_update, run_jobs)
 
-    # Channels post the same shop with different deals: both go out, without a press.
-    assert len(published_to(fake_telegram)) == 2 * len(DESTINATIONS)
-    assert fake_telegram.review_summaries() == []
+    # The shop and nothing else, again: the first goes out, the second waits.
+    assert len(published_to(fake_telegram)) == len(DESTINATIONS)
+    [summary] = fake_telegram.review_summaries()
+    assert summary.payload["text"].startswith("Same products as a post from Deals BD")
 
 
 async def test_a_shop_link_beside_a_product_does_not_hide_a_duplicate(

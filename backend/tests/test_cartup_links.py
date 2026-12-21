@@ -81,6 +81,17 @@ CONVERTIBLE: list[tuple[str, str, str]] = [
         "cartup:page:/sl-dpb/mega/mega-verified_2",
         "https://cartup.com/sl-dpb/mega/mega-verified_2",
     ),
+    # A dashboard page.
+    (
+        "https://cartup.com/dashboard/vouchers?clickid=6b22404a8d3e840001318d0a",
+        "cartup:page:/dashboard/vouchers",
+        "https://cartup.com/dashboard/vouchers",
+    ),
+    (
+        "https://www.cartup.com/dashboard/rewards/daily-check-in/",
+        "cartup:page:/dashboard/rewards/daily-check-in",
+        "https://cartup.com/dashboard/rewards/daily-check-in",
+    ),
 ]
 
 # Links on Cartup's tracking host: they name their target only once followed.
@@ -110,6 +121,10 @@ NOTHING_TO_CONVERT = [
     "https://cartup.com/sl-dpb",
     "https://cartup.com/sl-dpb/",
     "https://cartup.com/sl-dpb//mega",
+    "https://cartup.com/dashboard",
+    "https://cartup.com/dashboard/",
+    "https://cartup.com/dashboard/../cart",
+    "https://cartup.com/Dashboard/vouchers",
     f"https://cartup.com/PRODUCT/{TEA}",
 ]
 
@@ -214,6 +229,7 @@ def test_a_slug_is_kept_as_it_is_written() -> None:
         ("/product/" + "a" * 120, "cartup:sha256:"),
         ("/shop/" + "b" * 120, "cartup:shop:sha256:"),
         ("/sl-dpb/mega/" + "c" * 120, "cartup:page:sha256:"),
+        ("/dashboard/" + "d" * 120, "cartup:page:sha256:"),
     ],
 )
 def test_a_name_too_long_for_a_product_key_is_shortened_to_a_digest(path: str, prefix: str) -> None:
