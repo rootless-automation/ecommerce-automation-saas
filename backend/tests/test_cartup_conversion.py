@@ -93,6 +93,26 @@ async def test_a_product_a_shop_and_a_page_become_the_operators_short_links(
     assert buttons(summary) == ["Publish now", "Reject"]
 
 
+async def test_a_dashboard_page_becomes_the_operators_short_link(
+    log_in: LogIn,
+    fake_telegram: FakeTelegram,
+    fake_affise: FakeAffise,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+) -> None:
+    await cartup_operator(log_in, fake_telegram, fake_affise)
+
+    await send_update(
+        hand_forward("Collect your vouchers:", "https://cartup.com/dashboard/vouchers?clickid=6b22")
+    )
+    await run_jobs()
+
+    assert [c.path for c in fake_affise.calls] == ["/dashboard/vouchers"]
+    link = fake_affise.made_for("/dashboard/vouchers")
+    assert previews(fake_telegram) == [f"Collect your vouchers: {link}"]
+    assert summary_lines(fake_telegram)[:2] == ["Cartup ×1 ✓", "• cartup:page:/dashboard/vouchers"]
+
+
 @pytest.mark.parametrize(
     "tracking_link",
     [
@@ -316,7 +336,7 @@ async def test_a_listened_cartup_post_auto_publishes_and_its_copy_is_a_duplicate
     assert summary.payload["text"].startswith("Same products as a post from Deals BD")
 
 
-async def test_listened_posts_with_only_a_cartup_shop_or_page_are_never_duplicates(
+async def test_a_listened_post_with_the_same_cartup_shop_and_page_as_one_published_is_a_duplicate(
     log_in: LogIn,
     fake_mtproto: FakeMtproto,
     fake_telegram: FakeTelegram,
@@ -331,8 +351,9 @@ async def test_listened_posts_with_only_a_cartup_shop_or_page_are_never_duplicat
     await fake_mtproto.post(GADGET_DEALS, channel_post(20, "Routers at", SHOP, PAGE))
     await deliver(fake_mtproto, send_update, run_jobs)
 
-    assert len(published_to(fake_telegram)) == 2 * len(DESTINATIONS)
-    assert fake_telegram.review_summaries() == []
+    assert len(published_to(fake_telegram)) == len(DESTINATIONS)
+    [summary] = fake_telegram.review_summaries()
+    assert summary.payload["text"].startswith("Same products as a post from Deals BD")
 
 
 async def test_listened_cartup_posts_are_skipped_and_counted_while_cartup_is_expired(

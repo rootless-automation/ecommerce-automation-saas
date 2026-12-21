@@ -1,7 +1,9 @@
-"""Duplicates (ADR-0008, ADR-0011): a post picked up from a listened channel whose set of
-products (their product keys; pages, from Page links, don't count) equals that of another
-post of the operator's that was decided within the duplicate window: published, rejected,
-or being published right now. A post that is only waiting makes nothing a Duplicate. A
+"""Duplicates (ADR-0008, ADR-0011, ADR-0014): a post picked up from a listened channel
+that links to the same things as another post of the operator's that was decided within
+the duplicate window: published, rejected, or being published right now. A post with
+products is compared on its set of products (their product keys), whatever pages and
+shops it also links; a post with none is compared on its set of pages and shops (Page
+links and Shop links). A post that is only waiting makes nothing a Duplicate. A
 Duplicate still becomes a draft in the master channel, but not a clean one: it waits for
 the operator, with a note naming the decided post and what happened to it.
 
@@ -78,23 +80,18 @@ _SOURCE_LIMIT = 120
 
 
 def fingerprint(links: Iterable[LinkResult]) -> str | None:
-    """One value for the post's set of products, whatever their order and however often
-    each is linked. None for a post with no products: it is neither checked nor
-    remembered. Links without a product key (unresolved, other, removed) add nothing, nor
-    do Page links and Shop links: channels post the same campaign page, or the same shop,
-    with different deals."""
-    keys = sorted(
-        {
-            link.product_key
-            for link in links
-            if link.product_key
-            and not is_page_key(link.product_key)
-            and not is_shop_key(link.product_key)
-        }
-    )
-    if not keys:
+    """One value for what the post links to, whatever the order and however often each
+    is linked: its set of products, or, for a post with no product, its set of pages and
+    shops (ADR-0014). A page or shop beside a product adds nothing: channels attach the
+    same campaign page, or the same shop, to different deals. None for a post with none
+    of the three: it is neither checked nor remembered. Links without a product key
+    (unresolved, other, removed) add nothing."""
+    keys = {link.product_key for link in links if link.product_key}
+    products = {key for key in keys if not is_page_key(key) and not is_shop_key(key)}
+    compared = sorted(products or keys)
+    if not compared:
         return None
-    return hashlib.sha256("\n".join(keys).encode()).hexdigest()
+    return hashlib.sha256("\n".join(compared).encode()).hexdigest()
 
 
 async def spot(db: AsyncSession, draft: Draft, links: Iterable[LinkResult]) -> None:

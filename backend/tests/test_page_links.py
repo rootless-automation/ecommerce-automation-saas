@@ -173,7 +173,7 @@ async def auto_channels(
         assert changed.status_code == 200, changed.text
 
 
-async def test_two_posts_with_the_same_page_link_are_not_duplicates(
+async def test_a_listened_post_with_only_the_page_link_of_one_published_is_a_duplicate(
     log_in: LogIn,
     fake_mtproto: FakeMtproto,
     fake_telegram: FakeTelegram,
@@ -188,9 +188,10 @@ async def test_two_posts_with_the_same_page_link_are_not_duplicates(
     await fake_mtproto.post(GADGET_DEALS, channel_post(20, "Today's vouchers at", SALE))
     await deliver(fake_mtproto, send_update, run_jobs)
 
-    # Channels post the same campaign page with different deals: both go out.
-    assert len(published_to(fake_telegram)) == 2 * len(DESTINATIONS)
-    assert fake_telegram.review_summaries() == []
+    # The page and nothing else, again: the first goes out, the second waits.
+    assert len(published_to(fake_telegram)) == len(DESTINATIONS)
+    [summary] = fake_telegram.review_summaries()
+    assert summary.payload["text"].startswith("Same products as a post from Deals BD")
 
 
 async def test_a_page_link_beside_a_product_does_not_hide_a_duplicate(

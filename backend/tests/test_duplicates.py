@@ -34,8 +34,12 @@ AIR_FRYER = "https://www.daraz.com.bd/products/air-fryer-i123456.html"
 KETTLE = "https://www.daraz.com.bd/products/kettle-i222333.html"
 PAN = "https://www.daraz.com.bd/products/pan-i333444.html"
 LAMP = "https://www.daraz.com.bd/products/lamp-i444555.html"
-# A Daraz page that is not a product: its link stays unresolved, with no product key.
+# A seller's shop on Daraz (a Shop link).
 STORE = "https://www.daraz.com.bd/shop/walton-official-store/"
+# A Daraz campaign page (a Page link).
+SALE = "https://pages.daraz.com.bd/wow/gcp/route/daraz/bd/upr/router?wh_pid=/lazada/channel/bd/12-12/main"
+# A Daraz page that is neither: its link stays unresolved, with no product key.
+SEARCH = "https://www.daraz.com.bd/catalog/?q=kettle"
 
 
 def deal(message_id: int, text: str, *urls: str) -> FakePost:
@@ -492,7 +496,68 @@ async def test_a_publishing_that_fails_everywhere_takes_its_note_back(
     )
 
 
-async def test_posts_without_a_product_are_never_duplicates_and_unresolved_links_are_ignored(
+async def test_a_post_with_no_product_is_compared_on_its_pages_and_shops(
+    log_in: LogIn,
+    fake_mtproto: FakeMtproto,
+    fake_telegram: FakeTelegram,
+    fake_daraz: FakeDaraz,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+) -> None:
+    await two_channels(log_in, fake_mtproto, fake_telegram, fake_daraz)
+
+    # The same campaign pages and shop again, 17 minutes later in other words.
+    await fake_mtproto.post(DEALS_BD, deal(10, "12.12 is live", SALE, STORE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    await fake_mtproto.post(GADGET_DEALS, deal(20, "Don't miss 12.12!", STORE, SALE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    assert auto_published(fake_telegram) == 1
+    assert len(notes(fake_telegram)) == 1
+
+    # The sets must be equal: the page alone, and the shop alone, are other posts.
+    await fake_mtproto.post(DEALS_BD, deal(11, "12.12 vouchers", SALE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    await fake_mtproto.post(DEALS_BD, deal(12, "Walton week", STORE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    assert auto_published(fake_telegram) == 3
+
+    # And each of those is held when it comes again.
+    await fake_mtproto.post(GADGET_DEALS, deal(21, "Vouchers!", SALE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    await fake_mtproto.post(GADGET_DEALS, deal(22, "Walton week!", STORE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    assert auto_published(fake_telegram) == 3
+    assert len(notes(fake_telegram)) == 3
+
+
+async def test_a_page_or_shop_beside_a_product_changes_nothing(
+    log_in: LogIn,
+    fake_mtproto: FakeMtproto,
+    fake_telegram: FakeTelegram,
+    fake_daraz: FakeDaraz,
+    send_update: Webhook,
+    run_jobs: RunJobs,
+) -> None:
+    await two_channels(log_in, fake_mtproto, fake_telegram, fake_daraz)
+
+    await fake_mtproto.post(DEALS_BD, deal(10, "Air fryer deal", AIR_FRYER))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    # The same product with a page and a shop is the same deal.
+    await fake_mtproto.post(GADGET_DEALS, deal(20, "Fryer, in 12.12", AIR_FRYER, SALE, STORE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    assert auto_published(fake_telegram) == 1
+    assert len(notes(fake_telegram)) == 1
+
+    # The page and shop without the product are not, nor is another product with them.
+    await fake_mtproto.post(DEALS_BD, deal(11, "12.12 is live", SALE, STORE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    await fake_mtproto.post(DEALS_BD, deal(12, "Kettle, in 12.12", KETTLE, SALE, STORE))
+    await deliver(fake_mtproto, send_update, run_jobs)
+    assert auto_published(fake_telegram) == 3
+    assert len(notes(fake_telegram)) == 1
+
+
+async def test_posts_with_nothing_to_compare_are_never_duplicates_and_unresolved_links_are_ignored(
     log_in: LogIn,
     fake_mtproto: FakeMtproto,
     fake_telegram: FakeTelegram,
@@ -503,18 +568,18 @@ async def test_posts_without_a_product_are_never_duplicates_and_unresolved_links
 ) -> None:
     await two_channels(log_in, fake_mtproto, fake_telegram, fake_daraz)
 
-    # A store page names no product: nothing to compare, nothing remembered.
-    await fake_mtproto.post(DEALS_BD, deal(10, "Walton week", STORE))
-    await fake_mtproto.post(GADGET_DEALS, deal(20, "Walton week!", STORE))
+    # A search page names no product, page or shop: nothing to compare, nothing remembered.
+    await fake_mtproto.post(DEALS_BD, deal(10, "Kettles", SEARCH))
+    await fake_mtproto.post(GADGET_DEALS, deal(20, "Kettles!", SEARCH))
     await deliver(fake_mtproto, send_update, run_jobs)
     assert auto_published(fake_telegram) == 2
     async with app.state.sessionmaker() as db:
         assert await db.scalar(select(func.count()).select_from(RememberedPost)) == 0
 
-    # A product beside the store page is compared on the product.
+    # A product beside the search page is compared on the product.
     await fake_mtproto.post(DEALS_BD, deal(11, "Air fryer deal", AIR_FRYER))
     await deliver(fake_mtproto, send_update, run_jobs)
-    await fake_mtproto.post(GADGET_DEALS, deal(21, "Fryer, in Walton week", AIR_FRYER, STORE))
+    await fake_mtproto.post(GADGET_DEALS, deal(21, "Fryer, and kettles", AIR_FRYER, SEARCH))
     await deliver(fake_mtproto, send_update, run_jobs)
     assert auto_published(fake_telegram) == 3
     assert len(notes(fake_telegram)) == 1
