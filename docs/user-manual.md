@@ -505,9 +505,12 @@ and you press **Publish now** or **Reject**.
   with the same products as a forward you published or rejected is. A forward of yours
   that is still waiting gets the line like any other waiting draft.
 - The products must match exactly. One product posted alone is not a duplicate of a
-  list that included it. Pages and shops don't count: posts with no product link (a shop or
-  campaign page only) are never duplicates, and a product posted with a shop or campaign
-  page is a duplicate of the same product posted alone.
+  list that included it. A shop or campaign page beside a product doesn't count: a
+  product posted with one is a duplicate of the same product posted alone.
+- A post with no product link (shops and campaign pages only) is compared on those: it
+  is a duplicate of a post with exactly the same shops and campaign pages and no
+  product. Its line also starts `Same products as`. This holds for Daraz and Cartup
+  alike.
 - A post that failed to publish everywhere doesn't count: the line it put on other
   drafts is removed, they stay in review, and the next copy runs as normal.
 - The window runs from the decision, not from when the post arrived, and a copy that

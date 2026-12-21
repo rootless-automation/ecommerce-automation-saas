@@ -316,7 +316,7 @@ async def test_a_listened_cartup_post_auto_publishes_and_its_copy_is_a_duplicate
     assert summary.payload["text"].startswith("Same products as a post from Deals BD")
 
 
-async def test_listened_posts_with_only_a_cartup_shop_or_page_are_never_duplicates(
+async def test_a_listened_post_with_the_same_cartup_shop_and_page_as_one_published_is_a_duplicate(
     log_in: LogIn,
     fake_mtproto: FakeMtproto,
     fake_telegram: FakeTelegram,
@@ -331,8 +331,9 @@ async def test_listened_posts_with_only_a_cartup_shop_or_page_are_never_duplicat
     await fake_mtproto.post(GADGET_DEALS, channel_post(20, "Routers at", SHOP, PAGE))
     await deliver(fake_mtproto, send_update, run_jobs)
 
-    assert len(published_to(fake_telegram)) == 2 * len(DESTINATIONS)
-    assert fake_telegram.review_summaries() == []
+    assert len(published_to(fake_telegram)) == len(DESTINATIONS)
+    [summary] = fake_telegram.review_summaries()
+    assert summary.payload["text"].startswith("Same products as a post from Deals BD")
 
 
 async def test_listened_cartup_posts_are_skipped_and_counted_while_cartup_is_expired(

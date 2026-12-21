@@ -429,9 +429,10 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
         failed_jobs = await db.scalar(
             text("SELECT count(*) FROM procrastinate_jobs WHERE status = 'failed'")
         )
-    # Left, waiting for the operator: the Duplicates among the product posts, and every
-    # post whose Freebie link was removed. The posts with only one left no draft.
-    duplicates = len(product_posts) - len(products)
+    # Left, waiting for the operator: the Duplicates (every post after the first of a
+    # product, of a page alone and of a shop alone), and every post whose Freebie link
+    # was removed. The posts with only one left no draft.
+    duplicates = (len(product_posts) - len(products)) + (page_posts - PAGES) + (shop_posts - SHOPS)
     assert [tuple(row) for row in drafts_left] == [("ready", duplicates + with_freebie)]
     assert failed_jobs == 0
     summaries = fake_telegram.review_summaries()
@@ -446,15 +447,14 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
         and r.payload.get("text", "").startswith("🎁 Skipped a post from ")
     ]
     assert len(notes) == freebie_only
-    # Published: the first post of each product, and every post with a Page link or a
-    # Shop link (the same page or shop from several channels is not a Duplicate).
+    # Published: the first post of each product, of each page and of each shop.
     to_destinations = [
         r
         for r in fake_telegram.requests
         if r.delivered and r.method.startswith("send") and r.payload.get("chat_id") in DESTINATIONS
     ]
     per_destination = Counter(r.payload["chat_id"] for r in to_destinations)
-    assert per_destination == dict.fromkeys(DESTINATIONS, len(products) + page_posts + shop_posts)
+    assert per_destination == dict.fromkeys(DESTINATIONS, len(products) + PAGES + SHOPS)
     sent = Counter((r.payload["chat_id"], _caption(r.payload)) for r in to_destinations)
     assert max(sent.values()) == 1
     # No Freebie link went anywhere, nor its short link, nor the text of a skipped post,
@@ -486,11 +486,11 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     # Page links went out as the operator's affiliate links, without the tracking they
     # came with.
     page_captions = [c for (_, c) in sent if c.startswith("Sale ")]
-    assert len(page_captions) == len(DESTINATIONS) * page_posts
+    assert len(page_captions) == len(DESTINATIONS) * PAGES
     assert all("pages.daraz.com.bd" not in c and "s.daraz.com.bd/s." in c for c in page_captions)
     # So did Shop links.
     shop_captions = [c for (_, c) in sent if c.startswith("Shop ")]
-    assert len(shop_captions) == len(DESTINATIONS) * shop_posts
+    assert len(shop_captions) == len(DESTINATIONS) * SHOPS
     assert all("/shop/" not in c and "s.daraz.com.bd/s." in c for c in shop_captions)
     assert "exlaz" not in everything_sent
     # Daraz was asked once for each product, once for each page and once for each shop.
@@ -507,8 +507,8 @@ async def test_a_burst_with_freebie_and_page_links_holds_or_skips_the_first_and_
     assert fake_telegram.rate_limited == []
     print(
         f"\nmixed burst: {POSTS} posts in {elapsed:.1f} s; {with_freebie} held with a "
-        f"Freebie link removed, {freebie_only} skipped, {page_posts} Page link posts, "
-        f"{shop_posts} Shop link posts and "
+        f"Freebie link removed, {freebie_only} skipped, {PAGES} pages of "
+        f"{page_posts} Page link posts, {SHOPS} shops of {shop_posts} Shop link posts and "
         f"{len(products)} products published ({sum(kinds[k] for k in SOCIAL_LINES)} "
         f"posts with a Social link line), {duplicates} Duplicates held"
     )
