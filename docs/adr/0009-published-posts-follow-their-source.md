@@ -1,5 +1,5 @@
 ---
-Status: accepted (2026-12-06). To build: `.scratch/follow-the-source/`. Changes ADR-0006's "edits after the decision are ignored" for edits made by the source, and ADR-0008's "every outcome of the earlier post counts except failed" for posts their source deleted. Three points under "To verify" are not yet tested.
+Status: accepted (2026-12-06). To build: `.scratch/follow-the-source/`. Changes ADR-0006's "edits after the decision are ignored" for edits made by the source, and ADR-0008's "every outcome of the earlier post counts except failed" for posts their source deleted. Refined on 2026-12-22 for what was built after it (ADR-0011, ADR-0013, ADR-0014, the line of forwards, skipped posts): see "Refined on 2026-12-22". Nothing of it is built yet. The points under "To verify" are not yet tested.
 ---
 
 # A post picked up from a listened channel follows its source for 48 hours
@@ -45,8 +45,22 @@ This gives the owner of a source channel some control over what is in the operat
 - Telegram marks an edited channel post as "edited", so readers can see that a destination post changed.
 - The bot needs the right to edit and delete its posts in each destination channel for as long as posts there are followed. Losing it shows up as a named failure in the master channel, not as an alert of its own.
 
+## Refined on 2026-12-22
+
+The decisions above stand. The code changed under them between 2026-12-06 and 2026-12-22, and these points say how they apply now. The spec has the detail.
+
+- **A post is followed from the moment the bot records it as a draft**, not from its pickup. A pickup can now end without reaching the bot (skipped while its merchants' connections are expired, given up in the line of forwards, not copied, refused), and there is nothing of such a post to edit or delete. The 48 hours still run from the pickup.
+- **A post the system let go with nothing published is finished**, like a rejected one: a post skipped whole (only a Freebie link, or nothing left once its links are removed), a draft held longer than the catch-up window, and one whose publishing failed in every destination channel. Later changes to its source do nothing, and an edit does not bring it back.
+- **A waiting draft dropped by a source deletion is not "rejected" for Duplicates.** Since ADR-0011 a rejected post counts as decided; a post its source deleted, waiting or published, gets an outcome of its own that does not count. The notes on other waiting drafts that named it are brought up to date, as after any decision.
+- **What is remembered for Duplicates follows an applied edit.** If the edit changes the post's products, the remembered post takes the new ones. The draft's own Duplicate mark is still not checked again.
+- **An edit reaches the bot through the line of forwards**, like a new post, forwarded or as a Copy (ADR-0013), one message at a time: an edited item of an album is sent alone. The webhook knows it by a record of the edit, never by a pickup, and never makes a draft of it. An edit of a protected channel's post that can't be copied is not applied, with a note; a deletion applies either way.
+- **An edit that leaves nothing to publish is not applied**, with a note. A "Sold out" edit is applied as long as text or media is left.
+- **A delivery whose outcome is unknown can't be followed**: it has no message to edit or delete. An edit skips its channel, and a deletion record names it.
+- **Cartup, the second merchant (ADR-0012), changes nothing here.** An edit is converted by whichever merchant its links belong to.
+
 ## To verify
 
 - Whether the bot can delete its own channel posts near or past 48 hours. This decides whether the follow window could ever be made longer.
 - Whether one item of a published album can be replaced through the Bot API with a re-forwarded file.
 - Whether deletions in small basic groups reach the listener with the chat they happened in. If not, those groups rely on the timed re-check.
+- Added on 2026-12-22, listed in `.scratch/follow-the-source/issues/01-verify-telegram-limits.md`: whether a second forward of an edited post shows the bot the same origin and the edited content; whether edits and deletions are reported for protected channels; whether the Bot API's edits and deletions count toward its send limits.

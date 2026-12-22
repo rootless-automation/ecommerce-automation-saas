@@ -148,7 +148,7 @@ The operator forwarding by hand a post that was already published. It is a delib
 ### Following the source
 
 **Followed post**:
-A post picked up from a **Listened channel** whose *Follow edits and deletions* switch is on, for the length of the **Follow window**. While it is followed, a **Source edit** or **Source deletion** carries through to its post in the **Master channel** and in every **Destination channel** it was published to. A post forwarded by hand is never followed. See ADR-0009.
+A post picked up from a **Listened channel** whose *Follow edits and deletions* switch is on, for the length of the **Follow window**. While it is followed, a **Source edit** or **Source deletion** carries through to its post in the **Master channel** and in every **Destination channel** it was published to. It is followed from the moment the bot records it as a **Draft**: a pickup that never reaches the bot is never followed, and neither is a post forwarded by hand. See ADR-0009.
 _Avoid_: Tracked post, synced post, linked post
 
 **Follow window**:
