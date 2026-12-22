@@ -1,6 +1,6 @@
 # ER diagrams
 
-The PostgreSQL schema of the backend, taken from the SQLAlchemy models in `backend/app/models.py` (20 tables, Alembic head `0020`). The overview shows every table with its key columns only; the four domain diagrams after it show every column.
+The PostgreSQL schema of the backend, taken from the SQLAlchemy models in `backend/app/models.py` (22 tables, Alembic head `0027`). The overview shows every table with its key columns only; the four domain diagrams after it show every column.
 
 Reading the columns: `PK` primary key, `FK` foreign key, `UK` unique on its own. A composite unique constraint is named in the column comment instead. A comment starting `null` means the column is nullable; every other column is `NOT NULL`.
 
@@ -78,7 +78,7 @@ erDiagram
     remembered_posts {
         uuid id PK
         uuid user_id FK
-        uuid draft_id FK
+        uuid draft_id FK "null"
     }
     merchant_connections {
         uuid id PK
@@ -203,7 +203,7 @@ erDiagram
         uuid listened_channel_id FK "null"
         varchar(32) approval_mode "ApprovalMode, default manual"
         varchar(255) auto_published_from "null"
-        varchar(255) review_note "null"
+        varchar(255) review_note "null; duplicate and limit notes"
         boolean hand_edited "default false"
         boolean duplicate "default false"
         bigint summary_message_id "null"
@@ -253,7 +253,7 @@ erDiagram
         bigint chat_id
         varchar(255) title
         varchar(64) username "null"
-        varchar(32) status "ChannelStatus"
+        varchar(32) status "ChannelStatus, also public"
         timestamptz last_checked_at
         timestamptz created_at
     }
@@ -286,12 +286,12 @@ erDiagram
     remembered_posts {
         uuid id PK
         uuid user_id FK
-        varchar(64) fingerprint
-        uuid draft_id FK "null"
-        varchar(255) source "null"
+        varchar(64) fingerprint "hash of the post's product keys"
+        uuid draft_id FK "null once the draft is deleted"
+        varchar(255) source "null for a hand forward"
         timestamptz arrived_at
         varchar(32) outcome "Outcome, default waiting"
-        timestamptz decided_at "null"
+        timestamptz decided_at "null while waiting"
     }
 
     users ||--o{ drafts : "owns"
@@ -312,7 +312,7 @@ erDiagram
 
 ## Merchant connections
 
-An operator's logged-in access to a merchant's affiliate dashboard, and a history of how long each set of credentials lasted.
+An operator's access to a merchant's link generator (Daraz dashboard cookies, or a Cartup API key), and a history of how long each set of credentials lasted.
 
 ```mermaid
 erDiagram
@@ -323,7 +323,7 @@ erDiagram
         uuid id PK
         uuid user_id FK "unique with merchant"
         varchar(32) merchant "unique with user_id"
-        bytea secret "sealed by app.vault"
+        bytea secret "sealed by app.vault; loaded only when asked for"
         varchar(32) status "ConnectionState"
         timestamptz connected_at
         timestamptz last_verified_at "null"
@@ -347,7 +347,7 @@ erDiagram
 
 ## Listening
 
-The operator's own Telegram account (the listener connection, ADR-0005) reads the channels they chose and forwards new posts to the bot. Each forwarded post is recorded as a pickup so the webhook can tell it from a manual forward.
+The operator's own Telegram account (the listener connection, ADR-0005) reads the channels they chose and forwards new posts to the bot, or sends them as copies when the channel is protected (ADR-0013). Each post sent is recorded as a pickup so the webhook can tell it from a manual forward.
 
 ```mermaid
 erDiagram
@@ -386,6 +386,8 @@ erDiagram
         boolean listening "default false"
         varchar(32) approval_mode "ApprovalMode, default manual"
         bigint last_seen_message_id "null"
+        boolean protected "default false; as Telegram last said"
+        boolean copy_protected "default false; the operator's choice"
         timestamptz updated_at
     }
     listener_pickups {
@@ -402,6 +404,7 @@ erDiagram
         timestamptz picked_up_at
         timestamptz attempted_at
         int matched "default 0"
+        varchar(64) copy_token "null; set when sent as a copy"
     }
     drafts {
         uuid id PK
@@ -424,34 +427,37 @@ No column is a database enum: each is a `varchar` holding the value of a Python 
 
 | Column | Enum | Values |
 |---|---|---|
-| `drafts.status` | `app.drafts.DraftStatus` | `collecting`, `converting`, `ready`, `publishing`, and the final states `published`, `partially_published`, `failed`, `unconfirmed`, `rejected` |
+| `drafts.status` | `app.drafts.DraftStatus` | `collecting`, `converting`, `held`, `ready`, `publishing`, and the final states `published`, `partially_published`, `failed`, `unconfirmed`, `rejected` |
 | `drafts.approval_mode`, `listened_channels.approval_mode`, `publishing_settings.manual_forward_approval_mode` | `app.publishing_settings.ApprovalMode` | `manual`, `auto_when_clean` |
-| `remembered_posts.outcome` | `app.duplicates.Outcome` | `waiting`, `published`, `partially_published`, `unconfirmed`, `rejected`, `failed`, `skipped` |
-| `link_results.status` | `app.links.pipeline.LinkStatus` | `pending`, `converted`, `cached`, `failed` |
-| `channels.status` | `app.channels.ChannelStatus` | `ok`, `bot_not_admin`, `unreachable` |
+| `remembered_posts.outcome` | `app.duplicates.Outcome` | `waiting`, `publishing`, `published`, `partially_published`, `unconfirmed`, `rejected`, `failed`, `skipped` |
+| `link_results.status` | `app.links.pipeline.LinkStatus` | `pending`, `converted`, `cached`, `failed` for product, page and shop links; `unresolved`, `other`, `removed`, `freebie`, `social` for the rest |
+| `channels.status`, `master_channels.status` | `app.channels.ChannelStatus` | `ok`, `bot_not_admin`, `unreachable`, and for a master channel only `public` |
 | `deliveries.status` | `app.publishing.DeliveryStatus` | `queued`, `sending`, `sent`, `unknown`, `failed` |
 | `merchant_connections.status` | `app.connections.ConnectionState` | `active`, `expired` |
 | `listener_connections.status` | `app.listener.connection.ListenerState` | `active`, `expired` |
 | `listener_logins.step` | `app.listener.connection.LoginStep` | `code`, `password` |
 | `listened_channels.kind` | `app.listener.mtproto.ChatKind` | `channel`, `group` |
 
-`ConnectionState` and `ListenerState` also define `not_connected`, and `ChatKind` defines `private`; none of the three is stored. Not connected means no row, and private chats are never listened to.
+`ConnectionState` and `ListenerState` also define `not_connected`, and `ChatKind` defines `private`; none of the three is stored. Not connected means no row, and private chats are never listened to. The final draft statuses are never stored on `drafts` either: the row is deleted as it finishes, and the outcome is kept on its remembered post.
 
 ## Notes
 
-**Delete rules.** Every `user_id` foreign key is `ON DELETE CASCADE`, as are `link_results.draft_id`, `deliveries.draft_id` and `listener_pickups.listened_channel_id`. Three foreign keys are `ON DELETE SET NULL`, which is why they are nullable and drawn as optional: `deliveries.channel_id`, `drafts.listened_channel_id` and `telegram_updates.draft_id`.
+**Delete rules.** Every `user_id` foreign key is `ON DELETE CASCADE`, as are `link_results.draft_id`, `deliveries.draft_id` and `listener_pickups.listened_channel_id`. Four foreign keys are `ON DELETE SET NULL`, which is why they are nullable and drawn as optional: `deliveries.channel_id`, `drafts.listened_channel_id`, `telegram_updates.draft_id` and `remembered_posts.draft_id`.
 
 **Partial unique index.** `uq_drafts_collecting_album` on `drafts (user_id, media_group_id)` applies only `WHERE status = 'collecting'`: one collecting draft per operator and album.
 
-**Other indexes.** `user_id` is indexed on `drafts`, `portal_sessions`, `channels`, `merchant_connections`, `connection_expiries`, `listened_channels` and `listener_pickups`. Also indexed: `used_telegram_logins.expires_at`, `listener_pickups.picked_up_at`, and `auto_publish_events (user_id, at)`.
+**Other indexes.** `user_id` is indexed on `drafts`, `portal_sessions`, `channels`, `merchant_connections`, `connection_expiries`, `listened_channels` and `listener_pickups`. Also indexed: `used_telegram_logins.expires_at`, `listener_pickups.picked_up_at`, `remembered_posts.draft_id`, `remembered_posts (user_id, fingerprint, arrived_at)` and `auto_publish_events (user_id, at)`.
 
 **Links by value, not by foreign key.** These are deliberately not drawn as relationships:
 
 - `allowlist.telegram_user_id`, `access_requests.telegram_user_id` and `listener_connections.telegram_user_id` are Telegram user IDs, matched to `login_identities.provider_user_id` in code only.
 - `connection_expiries (user_id, merchant)` names a merchant connection but does not reference it, so the history survives a disconnect.
-- `link_results.product_key` and `affiliate_link_cache.product_key` identify the same product without a constraint between them.
+- `link_results.product_key` and `affiliate_link_cache.product_key` identify the same product, page or shop without a constraint between them. `remembered_posts.fingerprint` is a hash of a post's set of those keys.
+- `listener_pickups.copy_token` is the token in the marker message a copy replies to; the webhook finds the pickup by it.
 - `listener_pickups.chat_id` repeats the listened channel's `chat_id`.
 
-**Short-lived rows.** Drafts are deleted once finished (with their link results and deliveries), listener pickups are pruned after a day, and auto-publish events are kept an hour, so most of these relationships hold only while a post is in flight.
+**Short-lived rows.** Drafts are deleted once finished (with their link results and deliveries), listener pickups are pruned after a day, auto-publish events are kept an hour, and remembered posts a week, so most of these relationships hold only while a post is in flight.
+
+**Sealed secrets.** The `secret` columns of `merchant_connections`, `listener_connections` and `listener_logins` are deferred in the models: a row read for its status carries no secret, and a query has to name the column to get it.
 
 **Simplified.** JSONB columns are shown as `jsonb` without their inner shape; the models' comments name the Python type each one serialises. The Alembic bookkeeping table `alembic_version` is left out.

@@ -1,6 +1,6 @@
 # Sequence: listener connection
 
-The operator connects their own Telegram account as the listener (ADR-0005), step by step in the portal: phone, login code, and the 2FA password if the account has one. They then choose which of the account's channels to listen to. Every request here carries the session cookie and CSRF token described in [sequence-auth.md](sequence-auth.md).
+The operator connects their own Telegram account as the listener (ADR-0005), step by step in the portal: phone, login code, and the 2FA password if the account has one. They then choose which of the account's channels to listen to, how each is approved, and whether a protected channel's posts are copied (ADR-0013). Every request here carries the session cookie and CSRF token described in [sequence-auth.md](sequence-auth.md).
 
 ## Connect a Telegram account
 
@@ -81,29 +81,35 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant L as Listener runtime
     participant MT as Telegram (MTProto)
+    participant Jobs as Job queue
 
     Portal->>API: GET /api/listener/channels
-    API->>DB: SELECT channels (the operator's destination chat IDs)
+    API->>DB: SELECT channels, master_channels (the operator's destination and master chat IDs)
     API->>L: client(user): the live client, or a brief connection
     L->>MT: list_dialogs
-    MT-->>API: The account's channels and groups
-    API->>DB: SELECT listened_channels, refresh titles, switch off any the account has left
-    API-->>Portal: 200 channels with listening and approval_mode
+    MT-->>API: The account's channels and groups, each with whether it is protected
+    API->>DB: SELECT listened_channels, refresh titles and the protected mark, switch off any the account has left
+    opt A listened channel became protected, and its posts are not copied
+        API->>Jobs: defer protected_channel_alert (operator chat)
+    end
+    API-->>Portal: 200 channels with listening, approval_mode, protected and copy_protected, and copy_available
 
-    Op->>Portal: Switch listening on, or set the approval mode
+    Op->>Portal: Switch listening on, set the approval mode, or switch Copy protected posts
     Portal->>API: PUT /api/listener/channels/{chat_id}
-    alt Chat is one of the operator's destination channels
-        API-->>Portal: 409 (a destination is never listened to)
+    alt Chat is one of the operator's destination channels, or their master channel
+        API-->>Portal: 409 (listening there would pick up the bot's own posts)
     else Unknown chat
         API-->>Portal: 404
     else Switching on a chat the account has left
+        API-->>Portal: 409
+    else Switching copying on while the system owner has it off, or for a channel that is not protected
         API-->>Portal: 409
     else Allowed
         opt Listening is being switched on
             API->>MT: latest_message_id(chat)
             Note over API: Listening starts from here, with no backlog
         end
-        API->>DB: INSERT listened_channels ON CONFLICT DO NOTHING, then UPDATE listening, approval_mode, last_seen_message_id
+        API->>DB: INSERT listened_channels ON CONFLICT DO NOTHING, then UPDATE listening, approval_mode, copy_protected, protected, last_seen_message_id
         API->>L: refresh_channels(user): reload the in-memory chat set
         API-->>Portal: 200 the channel's settings
     end
@@ -111,8 +117,9 @@ sequenceDiagram
 
 ## Notes
 
-- Source: `backend/app/portal/listener.py`, `backend/app/listener/connection.py`, `backend/app/listener/channels.py`, `backend/app/listener/runtime.py`, `backend/app/vault.py`.
-- The session string gives full control of the account, so it is only ever stored sealed by the vault and never returned by the API.
+- Source: `backend/app/portal/listener.py`, `backend/app/listener/connection.py`, `backend/app/listener/channels.py`, `backend/app/listener/protected.py`, `backend/app/listener/runtime.py`, `backend/app/vault.py`.
+- The session string gives full control of the account, so it is only ever stored sealed by the vault and never returned by the API. The sealed column is read only where the session is opened; a row read for its status carries none.
+- A protected channel has "Restrict saving content" on, so its posts can't be forwarded. They are picked up only while the operator has switched "Copy protected posts" on for it and the system owner allows copying (`LISTENER_COPY_PROTECTED`, reported as `copy_available`). What the listener then does with a post is in [sequence-listening.md](sequence-listening.md).
 - Telegram allows one live client per session, so every call made as the operator's account goes through the running listener's client when there is one.
 - Errors common to every step, not drawn: 502 when Telegram cannot be reached, 503 when the server's Telegram app ID and hash or its encryption key are not set, and 409 when a session that Telegram ended needs a new login.
 - Also not drawn: `DELETE /api/listener/login` cancels a login in progress, and `DELETE /api/listener` stops the listener, logs the session out and deletes the connection.

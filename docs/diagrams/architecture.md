@@ -9,7 +9,7 @@ One level below the [C4 container diagram](c4-container.md): what runs inside th
 
 ## Runtime architecture
 
-The backend is one process. The HTTP routes only record and enqueue; everything slow runs as a job in the worker, and the listener holds long-lived Telegram connections. All three share one database, one job queue, one vault and one set of outbound clients, created once in the FastAPI lifespan.
+The backend is one process. The HTTP routes only record and enqueue; everything slow runs as a job in one of the workers, and the listener holds long-lived Telegram connections. All three share one database, one job queue, one vault and one set of outbound clients, created once in the FastAPI lifespan.
 
 ```mermaid
 flowchart TB
@@ -30,14 +30,14 @@ flowchart TB
             HEALTH["Health<br/>/health"]
         end
         subgraph workers["Long-running tasks"]
-            WORKER["Job worker<br/>Procrastinate, 13 job types"]
+            WORKER["Job workers<br/>Procrastinate, 20 job types on 4 queues"]
             LISTENER["Listener<br/>one Telethon client per operator"]
         end
         subgraph shared["Shared services"]
             QUEUE["Job queue client"]
             VAULT["Vault<br/>seals and opens secrets"]
-            TGCLIENT["Bot API client<br/>with send rate limiter"]
-            MERCHANT["Merchant adapter<br/>Daraz, with call pacer"]
+            TGCLIENT["Bot API client<br/>with send rate limiters"]
+            MERCHANT["Merchant adapters<br/>Daraz and Cartup, with call pacer"]
             EXPANDER["Link expander"]
         end
     end
@@ -48,6 +48,7 @@ flowchart TB
     MTPROTO{{"Telegram MTProto"}}
     WIDGET{{"Telegram Login Widget"}}
     DARAZ{{"Daraz affiliate dashboard"}}
+    CARTUP{{"Cartup affiliate API (Affise)"}}
     WEB{{"Link targets"}}
 
     OP -->|"HTTPS"| PORTAL
@@ -57,6 +58,7 @@ flowchart TB
     PORTAL -->|"JSON, session cookie, CSRF token"| API
     BOTAPI -->|"updates, secret header"| WEBHOOK
     CRON -->|"POST, secret header"| TICK
+    CRON -->|"GET, monitor"| HEALTH
 
     API --> QUEUE
     WEBHOOK --> QUEUE
@@ -70,8 +72,8 @@ flowchart TB
     LISTENER --> VAULT
 
     API -->|"channel checks"| TGCLIENT
-    WORKER -->|"drafts for review, publishing, alerts"| TGCLIENT
-    API -->|"test connection"| MERCHANT
+    WORKER -->|"drafts for review, publishing, notes, alerts"| TGCLIENT
+    API -->|"save and test a connection"| MERCHANT
     WORKER -->|"convert links, session checks"| MERCHANT
     WORKER --> EXPANDER
     API -->|"login steps, list chats"| LISTENER
@@ -80,6 +82,7 @@ flowchart TB
     API -->|"SQL"| PG
     WEBHOOK -->|"SQL"| PG
     TICK -->|"SQL"| PG
+    TICK -->|"re-checks master channels with held drafts"| TGCLIENT
     HEALTH -->|"SQL"| PG
     WORKER -->|"SQL"| PG
     LISTENER -->|"SQL"| PG
@@ -87,8 +90,9 @@ flowchart TB
     TGCLIENT -->|"HTTPS"| BOTAPI
     LISTENER -->|"MTProto"| MTPROTO
     MERCHANT -->|"HTTPS, operator's cookies"| DARAZ
+    MERCHANT -->|"HTTPS, operator's API key"| CARTUP
     EXPANDER -->|"HTTPS redirects"| WEB
-    MTPROTO -.->|"listener forwards posts to the bot"| BOTAPI
+    MTPROTO -.->|"listener forwards or copies posts to the bot"| BOTAPI
 
     classDef person fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
     classDef ui fill:#e0e7ff,stroke:#4338ca,color:#0f172a
@@ -104,28 +108,29 @@ flowchart TB
     class WORKER,LISTENER task
     class QUEUE,VAULT,TGCLIENT,MERCHANT,EXPANDER svc
     class PG store
-    class BOTAPI,MTPROTO,WIDGET,DARAZ,WEB,CRON ext
+    class BOTAPI,MTPROTO,WIDGET,DARAZ,CARTUP,WEB,CRON ext
 ```
 
 How to read it:
 
-- **The webhook and the tick never call out.** They write to the database and defer jobs, so Telegram and the cron get an answer at once. The Portal API does call out, but only where the operator is waiting for the answer (registering a channel, testing a connection, listener login).
-- **The listener loops back through Telegram.** It does not create drafts itself: it forwards a listened post to the bot, and the bot's update arrives at the webhook like any other forward (ADR-0005). That is the dotted arrow.
-- **The database is also the queue.** Jobs are deferred into Procrastinate's tables in the same PostgreSQL database and picked up by the worker in the same process.
+- **The webhook never calls out.** It writes to the database and defers jobs, so Telegram gets an answer at once. The tick does the same, with one exception: for a master channel that has drafts held for it, it asks Telegram whether the bot can post there again. The Portal API does call out, but only where the operator is waiting for the answer (registering a channel, saving or testing a connection, listener login).
+- **The listener loops back through Telegram.** It does not create drafts itself: it forwards a listened post to the bot, or sends a copy when the channel is protected (ADR-0013), and the bot's update arrives at the webhook like any other forward (ADR-0005). That is the dotted arrow.
+- **The database is also the queue.** Jobs are deferred into Procrastinate's tables in the same PostgreSQL database and picked up by the workers in the same process.
+- **Each queue has its own worker**, so a job never waits behind another queue's: `conversion` (`send_preview`, `flush_album`), `publishing` (`publish`), `results` (`auto_result`), and `default` for everything quick (button answers, edits, notes, alerts, checks). The job types are listed in [sequence-background-jobs.md](sequence-background-jobs.md).
 
 ## Deployment: Render
 
-The hosted deployment from `docs/deployment-render.md` (ADR-0002). Only the backend service is defined in `render.yaml`; the static site, the database and the cron are set up by hand following that guide.
+The hosted deployment from `docs/deployment-production.md` and `docs/deployment-render.md` (ADR-0002). Only the backend service is defined in `render.yaml`; the static site, the database and the cron are set up by hand following those guides.
 
 ```mermaid
 flowchart LR
     OP(["Operator's browser"])
     TG{{"Telegram"}}
-    DARAZ{{"Daraz"}}
+    MERCH{{"Daraz, Cartup"}}
 
     subgraph render["Render"]
         STATIC["Static site<br/>portal, built with Vite"]
-        WEBSVC["Web service (free plan)<br/>backend: API, webhook, tick,<br/>job worker, listener"]
+        WEBSVC["Web service, one instance<br/>backend: API, webhook, tick,<br/>job workers, listener"]
     end
 
     subgraph supabase["Supabase"]
@@ -137,10 +142,10 @@ flowchart LR
     OP -->|"HTTPS"| STATIC
     STATIC -->|"rewrite /api/*"| WEBSVC
     TG -->|"webhook, direct"| WEBSVC
-    CRONJOB -->|"POST /tick, direct"| WEBSVC
+    CRONJOB -->|"POST /tick, GET /health, direct"| WEBSVC
     WEBSVC -->|"SQL"| PG
     WEBSVC -->|"HTTPS, MTProto"| TG
-    WEBSVC -->|"HTTPS"| DARAZ
+    WEBSVC -->|"HTTPS"| MERCH
 
     classDef host fill:#dcfce7,stroke:#15803d,color:#0f172a
     classDef store fill:#fee2e2,stroke:#b91c1c,color:#0f172a
@@ -148,12 +153,13 @@ flowchart LR
     classDef person fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
     class STATIC,WEBSVC host
     class PG store
-    class TG,DARAZ,CRONJOB ext
+    class TG,MERCH,CRONJOB ext
     class OP person
 ```
 
 - The web service runs `alembic upgrade head` and then uvicorn, with `/health` as its health check.
-- The free plan sleeps after about 15 minutes without traffic. That is why timed work is driven by an outside cron and not an in-process scheduler, and why startup re-queues interrupted publishing.
+- `render.yaml` names a paid plan that never sleeps, which listening needs: the listener holds its Telegram connections open inside the backend. The test environment (`docs/deployment-testing.md`) is a free service created by hand, which sleeps after about 15 minutes without traffic and is kept awake by the tick.
+- Because the service was designed for a host that sleeps, timed work is driven by an outside cron and not an in-process scheduler, and startup re-queues interrupted publishing. cron-job.org calls `/tick` every minute and `/health` every 5 minutes as a monitor.
 - Only `/api` goes through the static site, so the session cookie belongs to the portal's domain. Telegram and the cron call the backend's own URL.
 
 ## Deployment: Docker Compose
@@ -164,7 +170,7 @@ flowchart LR
 flowchart LR
     OP(["Browser"])
     TG{{"Telegram"}}
-    DARAZ{{"Daraz"}}
+    MERCH{{"Daraz, Cartup"}}
 
     subgraph compose["Docker Compose project"]
         NGINX["portal<br/>nginx: static files + reverse proxy"]
@@ -182,7 +188,7 @@ flowchart LR
     BACKEND -->|"SQL"| PG
     TICKC -->|"POST /tick, secret header"| BACKEND
     BACKEND -->|"HTTPS, MTProto"| TG
-    BACKEND -->|"HTTPS"| DARAZ
+    BACKEND -->|"HTTPS"| MERCH
     TG -->|"webhook"| NGROK
     NGROK --> NGINX
     SETHOOK -->|"reads the public URL"| NGROK
@@ -196,7 +202,7 @@ flowchart LR
     class NGINX,BACKEND,TICKC host
     class NGROK,SETHOOK opt
     class PG store
-    class TG,DARAZ ext
+    class TG,MERCH ext
     class OP person
 ```
 
@@ -205,8 +211,8 @@ flowchart LR
 
 ## Notes
 
-- Source: `backend/app/main.py`, `backend/app/jobs.py`, `backend/app/listener/runtime.py`, `backend/app/health.py`, `render.yaml`, `backend/Dockerfile`, `portal/Dockerfile`, `portal/nginx.conf.template`, `backend/docker-compose.yml`, `backend/compose.prod.yml`, `docs/deployment-render.md`.
-- The boxes inside the backend are not separately deployable and are not all single modules. "Portal API" is `app/portal/`, "Merchant adapter" is `app/links/merchants.py` and `app/links/daraz.py`, and the domain modules the routes and jobs call (drafts, channels, connections, review, publishing) are folded into the arrows. [dependency-graph.md](dependency-graph.md) has the module-level picture.
-- The send rate limiter and the merchant call pacer are in memory, and only one process may run the listener, so the design assumes a single backend instance.
-- `/health` reports the database and every operator's merchant and listener connection status.
+- Source: `backend/app/main.py`, `backend/app/jobs.py`, `backend/app/tick.py`, `backend/app/listener/runtime.py`, `backend/app/health.py`, `backend/app/links/merchants.py`, `render.yaml`, `backend/Dockerfile`, `portal/Dockerfile`, `portal/nginx.conf.template`, `backend/docker-compose.yml`, `backend/compose.prod.yml`, `docs/deployment-render.md`, `docs/deployment-production.md`, `docs/deployment-testing.md`.
+- The boxes inside the backend are not separately deployable and are not all single modules. "Portal API" is `app/portal/`, "Merchant adapters" is `app/links/merchants.py`, `app/links/daraz.py` and `app/links/cartup.py`, and the domain modules the routes and jobs call (drafts, channels, master_channel, connections, duplicates, review, publishing) are folded into the arrows. [dependency-graph.md](dependency-graph.md) has the module-level picture.
+- The send rate limiters and the merchant call pacer are in memory, and only one process may run the listener, so the design assumes a single backend instance. There are two limiters sharing the bot's overall rate: one for destination channels and one for master channels.
+- `/health` asks the database one `SELECT 1` on every call, and reports every operator's merchant connections, listener connection and master channel from a read that is reused for 30 seconds.
 - Simplified: the operational CLI is shown only as the one-off `telegram-webhook` container. Its `allowlist` and `access-requests` commands talk to the database directly and are not drawn. Ports, hostnames and environment values are left out.
